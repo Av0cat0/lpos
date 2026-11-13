@@ -1,0 +1,571 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JobRadar – Find tech companies near you</title>
+<meta name="description" content="Search Israeli tech companies by address and radius, and track which careers pages you've checked.">
+<meta name="theme-color" content="#0f766e">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f766e'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23fff' stroke-width='2' opacity='.5'/%3E%3Ccircle cx='16' cy='16' r='4' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='1.5' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  /* Flat design system from ui-ux-pro-max (Flat Design + teal palette) */
+  :root {
+    --bg: #f0fdfa;
+    --surface: #ffffff;
+    --surface-2: #e8f1f4;
+    --text: #134e4a;           /* 9:1 on --bg */
+    --muted: #475569;          /* 7.3:1 on --bg */
+    --border: #99f6e4;         /* decorative card outlines only */
+    --border-strong: #64748b;  /* form controls, ≥3:1 non-text contrast */
+    --primary: #0f766e;        /* darkened from #0d9488 so white text passes (5.5:1) */
+    --primary-hover: #115e59;
+    --primary-soft: #ccfbf1;
+    --ring: #0d9488;
+    --danger: #b91c1c;
+    --danger-soft: #fef2f2;
+    --radius-sm: 8px;
+    --radius: 12px;
+    --shadow: 0 6px 20px rgb(19 78 74 / .14); /* map popups only, to lift them off the tiles */
+    --focus: 0 0 0 3px rgb(13 148 136 / .35);
+    --font: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --side-w: 440px;
+    --touch: 44px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; display: flex; height: 100vh; height: 100dvh; overflow: hidden;
+    font: 400 15px/1.5 var(--font); color: var(--text); background: var(--bg);
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--primary); }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* ---------- Sidebar ---------- */
+  #side {
+    width: var(--side-w); flex: none; display: flex; flex-direction: column;
+    background: var(--bg); border-right: 1px solid var(--border); min-height: 0;
+  }
+  .head { padding: 20px 20px 16px; background: var(--surface); border-bottom: 1px solid var(--border); }
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+  .brand svg { flex: none; }
+  .brand h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.02em; }
+  .tagline { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
+
+  form { display: grid; grid-template-columns: 1fr auto; gap: 10px 8px; }
+  .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .field.full { grid-column: 1 / -1; }
+  .field label { font-size: 13px; font-weight: 600; color: var(--muted); }
+  .control {
+    width: 100%; height: var(--touch); padding: 0 12px; font: inherit; font-size: 16px; color: var(--text);
+    background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .control::placeholder { color: var(--muted); opacity: .8; }
+  .control:hover { border-color: var(--primary); }
+  .control:focus-visible { outline: none; border-color: var(--primary); box-shadow: var(--focus); }
+  .radius-wrap { position: relative; width: 120px; }
+  .radius-wrap .control { padding-right: 38px; }
+  .radius-wrap span { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 14px; pointer-events: none; }
+  .loc-wrap { position: relative; }
+  .loc-wrap.has-warn .control { padding-right: 42px; border-color: #b45309; }
+  .warn { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); display: flex; border-radius: 4px; cursor: help; }
+  .warn[hidden] { display: none; }
+  .warn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .link-btn { margin-top: 8px; min-height: var(--touch); padding: 0; background: none; border: 0; font: 600 14px var(--font); color: var(--primary); text-decoration: underline; cursor: pointer; }
+  .link-btn:hover { color: var(--primary-hover); }
+  .link-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+  dialog { width: min(420px, calc(100vw - 32px)); max-height: 80vh; padding: 20px; border: 0; border-radius: var(--radius); background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+  dialog::backdrop { background: rgb(19 78 74 / .4); }
+  dialog h2 { margin: 0 0 4px; font-size: 18px; }
+  .dlg-note { margin: 0 0 12px; font-size: 13px; color: var(--muted); }
+  #citiesList { margin: 0 0 16px; padding: 0; list-style: none; max-height: 50vh; overflow-y: auto; columns: 2; font-size: 14px; }
+  #citiesList li { padding: 4px 0; break-inside: avoid; }
+  .btn {
+    align-self: end; height: var(--touch); padding: 0 20px; font: 600 15px var(--font); color: #fff;
+    background: var(--primary); border: 0; border-radius: var(--radius-sm); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: background .15s, transform .05s;
+  }
+  .btn:hover { background: var(--primary-hover); }
+  .btn:active { transform: translateY(1px); }
+  .btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+  .btn[disabled] { opacity: .7; cursor: progress; }
+
+  .scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 20px 8px; }
+
+  /* Filter chips (legend doubles as filter) */
+  .filters-title { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .legend { display: flex; flex-wrap: wrap; gap: 0 6px; margin: -6px 0 10px; }
+  /* 6px vertical padding makes the 32px pill a 44px tap target */
+  .chip { position: relative; padding: 6px 0; cursor: pointer; }
+  .chip input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .chip .pill {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px 0 10px;
+    font-size: 13px; font-weight: 500; color: var(--text);
+    background: var(--surface); border: 1px solid var(--border-strong); border-radius: 999px;
+    transition: background .15s, border-color .15s, color .15s;
+  }
+  .chip:hover .pill { border-color: var(--ring); }
+  .chip input:focus-visible + .pill { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .chip input:not(:checked) + .pill { background: transparent; color: var(--muted); border-style: dashed; }
+  .chip input:not(:checked) + .pill .dot { opacity: .4; }
+  .chip .count { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .dot { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 50%; }
+
+  /* Category filter: multi-select dropdown. It expands in place, so the scroll area can't clip it. */
+  .cat { margin: 0 0 14px; }
+  .cat-btn {
+    width: 100%; min-height: var(--touch); padding: 0 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font: 500 14px var(--font); color: var(--text); text-align: left;
+    background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); cursor: pointer;
+    transition: border-color .15s;
+  }
+  .cat-btn:hover { border-color: var(--primary); }
+  .cat-btn:focus-visible { outline: none; border-color: var(--primary); box-shadow: var(--focus); }
+  .cat-btn svg { flex: none; transition: transform .15s; }
+  .cat-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .cat-panel { margin-top: 6px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }
+  .cat-panel[hidden] { display: none; }
+  .cat-actions { display: flex; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  .cat-actions button {
+    min-height: 36px; padding: 0 10px; font: 600 13px var(--font); color: var(--primary);
+    background: none; border: 0; border-radius: var(--radius-sm); cursor: pointer;
+  }
+  .cat-actions button:hover { background: var(--primary-soft); }
+  .cat-actions button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+  .cat-list { max-height: 260px; overflow-y: auto; padding: 4px; }
+  .cat-opt { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 8px; border-radius: 6px; font-size: 14px; cursor: pointer; }
+  .cat-opt:hover { background: var(--surface-2); }
+  .cat-opt input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--primary); cursor: pointer; }
+  .cat-opt span:first-of-type { overflow-wrap: anywhere; }
+  .cat-opt .n { margin-left: auto; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .cat-empty { margin: 0; padding: 12px; color: var(--muted); font-size: 13px; }
+
+  #status { min-height: 22px; margin: 0 0 12px; color: var(--muted); font-size: 14px; }
+  #status.error {
+    padding: 10px 12px; color: var(--danger); background: var(--danger-soft);
+    border: 1px solid #fecaca; border-radius: var(--radius-sm);
+  }
+  #status.busy::before {
+    content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: -1px;
+    border: 2px solid var(--border-strong); border-top-color: var(--primary); border-radius: 50%;
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .empty { padding: 28px 16px; text-align: center; color: var(--muted); background: var(--surface); border: 1px dashed var(--border-strong); border-radius: var(--radius); }
+  .empty strong { display: block; margin-bottom: 4px; color: var(--text); font-size: 16px; }
+
+  /* Company cards */
+  #list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  #list li {
+    padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    cursor: pointer; transition: border-color .15s, background .15s;
+  }
+  #list li:hover { border-color: var(--ring); }
+  #list[aria-busy="true"] { opacity: .5; }
+  #list li[hidden] { display: none; }
+  .card-top { display: flex; align-items: flex-start; gap: 10px; }
+  .card-top .dot { margin-top: 7px; box-shadow: 0 0 0 3px var(--surface-2); }
+  .card-main { flex: 1; min-width: 0; }
+  .name {
+    display: block; max-width: 100%; padding: 0; margin: 0; text-align: left; cursor: pointer;
+    font: 600 16px/1.35 var(--font); color: var(--text); background: none; border: 0;
+  }
+  .name:hover { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
+  .dist { flex: none; padding: 3px 9px; font-size: 13px; font-weight: 600; color: var(--primary); background: var(--primary-soft); border-radius: 999px; font-variant-numeric: tabular-nums; }
+  .meta, .addr { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+  .links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .links a {
+    position: relative; display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; font-size: 13px; font-weight: 600;
+    color: var(--primary); text-decoration: none; background: var(--primary-soft); border-radius: 999px;
+    transition: background .15s;
+  }
+  .links a::before { content: ""; position: absolute; inset: -6px 0; } /* 44px tap target */
+  .links a:hover { color: var(--primary-hover); text-decoration: underline; text-underline-offset: 3px; }
+  .st {
+    width: 100%; height: var(--touch); margin-top: 10px; padding: 0 10px; font: 500 14px var(--font); color: var(--text);
+    background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); cursor: pointer;
+  }
+  .st:focus-visible { outline: none; border-color: var(--primary); box-shadow: var(--focus); }
+
+  footer { padding: 12px 20px 16px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); background: var(--bg); }
+  footer p { margin: 0; }
+
+  /* ---------- Map ---------- */
+  #map { flex: 1; min-width: 0; background: var(--surface-2); }
+  .leaflet-container { font-family: var(--font); }
+  .leaflet-popup-content-wrapper { border-radius: var(--radius); box-shadow: var(--shadow); padding: 2px; }
+  .leaflet-popup-content { margin: 12px 14px; font-size: 14px; line-height: 1.5; min-width: 200px; }
+  .leaflet-popup-content .name { font-size: 16px; cursor: default; }
+  .leaflet-popup-content .name:hover { color: var(--text); text-decoration: none; }
+  .leaflet-popup-content .links a { min-height: 32px; }
+  .leaflet-popup-content .st { margin-top: 10px; }
+  .leaflet-control-zoom a { color: var(--text); width: var(--touch); height: var(--touch); line-height: var(--touch); }
+  .center-pin {
+    width: 16px; height: 16px; border-radius: 50%; background: var(--primary);
+    border: 3px solid #fff; box-shadow: 0 0 0 2px var(--primary), var(--shadow); position: relative;
+  }
+  .center-pin::after {
+    content: ""; position: absolute; inset: -11px; border-radius: 50%; border: 2px solid var(--primary);
+    opacity: 0; animation: ping 2.4s ease-out infinite;
+  }
+  @keyframes ping { 0% { transform: scale(.4); opacity: .6; } 100% { transform: scale(1.4); opacity: 0; } }
+
+  /* ---------- Responsive ---------- */
+  @media (max-width: 800px) {
+    body { flex-direction: column-reverse; overflow: hidden; }
+    #side { width: 100%; height: 58%; border-right: 0; border-top: 1px solid var(--border); }
+    #map { flex: none; height: 42%; }
+    .head { padding: 14px 16px 12px; }
+    .tagline { display: none; }
+    .brand { margin-bottom: 10px; }
+    .scroll { padding: 12px 16px 8px; }
+    footer { padding: 10px 16px 12px; }
+  }
+  @media (max-width: 380px) {
+    .radius-wrap { width: 104px; }
+    .btn { padding: 0 14px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<aside id="side">
+  <header class="head">
+    <div class="brand">
+      <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="#0f766e"/>
+        <circle cx="16" cy="16" r="9" fill="none" stroke="#fff" stroke-width="2" opacity=".5"/>
+        <circle cx="16" cy="16" r="4" fill="none" stroke="#fff" stroke-width="2"/>
+        <circle cx="16" cy="16" r="1.5" fill="#fff"/>
+      </svg>
+      <h1>JobRadar</h1>
+    </div>
+    <p class="tagline">Find tech companies around any address and keep track of which careers pages you've checked.</p>
+    <form id="f">
+      <div class="field full">
+        <label for="loc">Address or place</label>
+        <div class="loc-wrap">
+          <input class="control" id="loc" placeholder="e.g. Azrieli Center, Tel Aviv" autocomplete="off" required aria-describedby="locWarn">
+          <span class="warn" id="locWarn" role="img" tabindex="0" hidden>
+            <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3L2 21h20L12 3z" fill="#fef3c7" stroke="#b45309" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v5M12 18v.01" stroke="#b45309" stroke-width="2" stroke-linecap="round"/></svg>
+          </span>
+        </div>
+      </div>
+      <div class="field">
+        <label for="radius">Radius</label>
+        <div class="radius-wrap">
+          <input class="control" id="radius" type="number" step="0.5" min="0.5" max="{{ max_radius }}" value="2" required>
+          <span aria-hidden="true">km</span>
+        </div>
+      </div>
+      <button class="btn" id="go" type="submit">Search</button>
+    </form>
+    <button type="button" class="link-btn" id="citiesBtn" aria-haspopup="dialog">Supported cities</button>
+    <dialog id="citiesDlg" aria-labelledby="citiesTitle">
+      <h2 id="citiesTitle">Supported cities</h2>
+      <p class="dlg-note">Cities with the most data sources. Searches elsewhere may return fewer companies.</p>
+      <ul id="citiesList"></ul>
+      <button type="button" class="btn" id="citiesClose">Close</button>
+    </dialog>
+  </header>
+
+  <div class="scroll">
+    <div class="cat" id="cat">
+      <p class="filters-title" id="cat-title">Filter by category</p>
+      <button type="button" class="cat-btn" id="catBtn" aria-expanded="false" aria-controls="catPanel" aria-labelledby="cat-title catSum">
+        <span id="catSum">All categories</span>
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <div class="cat-panel" id="catPanel" hidden>
+        <div class="cat-actions">
+          <button type="button" id="catAll">Select all</button>
+          <button type="button" id="catNone">Clear all</button>
+        </div>
+        <div class="cat-list" id="catList" role="group" aria-label="Categories"></div>
+      </div>
+    </div>
+    <p class="filters-title" id="filters-title">Filter by status</p>
+    <div class="legend" id="legend" role="group" aria-labelledby="filters-title"></div>
+    <div id="status" role="status" aria-live="polite"></div>
+    <ol id="list" aria-label="Companies near the search location"></ol>
+    <div class="empty" id="empty">
+      <strong>Start with a location</strong>
+      Enter an address and radius to see tech companies nearby.
+    </div>
+  </div>
+
+  <footer>
+    <p>{{ total }} company locations. Data: <a href="https://github.com/mluggy/techmap" target="_blank" rel="noopener">Israeli Tech Map</a> by Michael Lugassy (ODbL), the government websites list on <a href="https://mr.gov.il/ilgstorefront/he/gov-websites" target="_blank" rel="noopener">mr.gov.il</a>, and © OpenStreetMap contributors.</p>
+  </footer>
+</aside>
+<div id="map" role="region" aria-label="Map of nearby companies"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const STALE_DAYS = 21;
+const STATUSES = {
+  new:          {label: 'New',            color: '#2e9e4f'},
+  checked:      {label: 'Checked',        color: '#e6c200'},
+  not_relevant: {label: 'Not relevant',   color: '#d33'},
+  no_details:   {label: "Couldn't find details", color: '#f08a00'},
+  no_jobs:      {label: 'Job page not found', color: '#7b4fd6'},
+  special:      {label: 'Special',        color: '#e754a8'},
+};
+const STALE = {label: `Checked over ${STALE_DAYS / 7} weeks ago`, color: '#888'};
+
+const map = L.map('map', {zoomControl: false}).setView([32.0853, 34.7818], 12);
+L.control.zoom({position: 'bottomright'}).addTo(map);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+}).addTo(map);
+let layer = L.layerGroup().addTo(map);
+const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+const isStale = co => co.status === 'checked' && co.status_at &&
+  Date.now() - Date.parse(co.status_at) > STALE_DAYS * 864e5;
+// Effective status key: "checked" turns into "stale" after STALE_DAYS
+const keyOf = co => isStale(co) ? 'stale' : co.status;
+const colorOf = co => (keyOf(co) === 'stale' ? STALE : STATUSES[co.status]).color;
+
+// Legend doubles as the filter: click a chip to show/hide that status
+const FILTERS = {...STATUSES, stale: STALE};
+const hidden = new Set();
+let current = [];   // [{co, m, li}] for the latest search
+const legend = document.getElementById('legend');
+const statusEl = document.getElementById('status');
+const emptyEl = document.getElementById('empty');
+legend.innerHTML = Object.entries(FILTERS).map(([k, s]) =>
+  `<label class="chip"><input type="checkbox" data-k="${k}" checked><span class="pill"><i class="dot" style="background:${s.color}"></i>${s.label} <span class="count" data-n="${k}"></span></span></label>`).join('');
+legend.onchange = e => {
+  e.target.checked ? hidden.delete(e.target.dataset.k) : hidden.add(e.target.dataset.k);
+  applyFilter();
+};
+
+// Category filter: a multi-select dropdown. Unchecked categories are remembered in this browser.
+const CAT_KEY = 'jobradar.hiddenCategories';
+const hiddenCats = new Set((() => {
+  try { const v = JSON.parse(localStorage.getItem(CAT_KEY)); return Array.isArray(v) ? v : []; } catch { return []; }
+})());
+const saveCats = () => { try { localStorage.setItem(CAT_KEY, JSON.stringify([...hiddenCats])); } catch {} };
+const catOf = co => co.category || 'Uncategorized';
+const catBtn = document.getElementById('catBtn'), catPanel = document.getElementById('catPanel');
+const catList = document.getElementById('catList'), catSum = document.getElementById('catSum');
+let catNames = [];   // categories present in the latest search
+
+function setCatOpen(open) {
+  catPanel.hidden = !open;
+  catBtn.setAttribute('aria-expanded', String(open));
+}
+function updateCatSummary() {
+  const on = catNames.filter(c => !hiddenCats.has(c)).length;
+  catSum.textContent = !catNames.length ? 'All categories'
+    : on === catNames.length ? `All categories (${on})`
+    : on === 0 ? 'No categories selected' : `${on} of ${catNames.length} categories`;
+}
+function renderCategories() {
+  const counts = {};
+  current.forEach(it => { const c = catOf(it.co); counts[c] = (counts[c] || 0) + 1; });
+  catNames = Object.keys(counts).sort((a, b) => a.localeCompare(b));
+  catList.innerHTML = catNames.length ? catNames.map(c =>
+    `<label class="cat-opt"><input type="checkbox" data-c="${esc(c)}" ${hiddenCats.has(c) ? '' : 'checked'}><span>${esc(c)}</span><span class="n">${counts[c]}</span></label>`).join('')
+    : '<p class="cat-empty">Categories appear after a search.</p>';
+  updateCatSummary();
+}
+function setAllCats(on) {
+  catNames.forEach(c => on ? hiddenCats.delete(c) : hiddenCats.add(c));
+  catList.querySelectorAll('input').forEach(i => i.checked = on);
+  saveCats(); updateCatSummary(); applyFilter();
+}
+catBtn.onclick = () => setCatOpen(catPanel.hidden);
+document.getElementById('catAll').onclick = () => setAllCats(true);
+document.getElementById('catNone').onclick = () => setAllCats(false);
+catList.onchange = e => {
+  const c = e.target.dataset.c;
+  e.target.checked ? hiddenCats.delete(c) : hiddenCats.add(c);
+  saveCats(); updateCatSummary(); applyFilter();
+};
+document.getElementById('cat').addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !catPanel.hidden) { setCatOpen(false); catBtn.focus(); }
+});
+document.addEventListener('click', e => {
+  if (!catPanel.hidden && !e.target.closest('#cat')) setCatOpen(false);
+});
+renderCategories();
+function setStatus(text, kind = '') {
+  statusEl.textContent = text;
+  statusEl.className = kind;
+}
+function applyFilter() {
+  const counts = {};
+  let shown = 0;
+  current.forEach(it => {
+    const k = keyOf(it.co);
+    const inCat = !hiddenCats.has(catOf(it.co));
+    if (inCat) counts[k] = (counts[k] || 0) + 1;   // chip counts follow the category filter
+    const show = inCat && !hidden.has(k);
+    it.li.hidden = !show;
+    show ? layer.addLayer(it.m) : layer.removeLayer(it.m);
+    if (show) shown++;
+  });
+  legend.querySelectorAll('[data-n]').forEach(el => el.textContent = counts[el.dataset.n] || 0);
+  if (current.length) setStatus(`${shown} of ${current.length} companies shown near ${centerLabel}`);
+}
+let centerLabel = '';
+
+// A status dropdown bound to one company; `onChange` runs after the server saved it
+function statusSelect(co, onChange) {
+  const sel = document.createElement('select');
+  sel.className = 'st';
+  sel.setAttribute('aria-label', `Status for ${co.name}`);
+  sel.innerHTML = Object.entries(STATUSES).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
+  sel.value = co.status;
+  sel.onclick = e => e.stopPropagation();
+  sel.onchange = async () => {
+    const prev = co.status;
+    try {
+      const res = await fetch('/api/status', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({id: co.id, status: sel.value}),
+      });
+      if (!res.ok) throw new Error();
+      const d = await res.json();
+      co.status = d.status; co.status_at = d.status_at;
+      onChange();
+    } catch {
+      sel.value = prev;
+      setStatus(`Couldn't save the status for ${co.name}. Try again.`, 'error');
+    }
+  };
+  return sel;
+}
+
+const centerIcon = L.divIcon({className: '', html: '<div class="center-pin"></div>', iconSize: [16, 16], iconAnchor: [8, 8]});
+
+document.getElementById('f').onsubmit = async e => {
+  e.preventDefault();
+  const list = document.getElementById('list'), go = document.getElementById('go');
+  if (go.disabled) return;
+  showWarn(null);
+  go.disabled = true; go.textContent = 'Searching…';
+  list.setAttribute('aria-busy', 'true');
+  setStatus('Searching…', 'busy'); list.innerHTML = ''; emptyEl.hidden = true;
+  try {
+    const q = new URLSearchParams({location: loc.value, radius: radius.value});
+    const res = await fetch('/api/search?' + q);
+    const data = await res.json();
+    if (!res.ok) { setStatus(data.error, 'error'); return; }
+    // Deep link: the URL reflects the search so it can be reloaded or shared
+    history.replaceState(null, '', '?' + q);
+    layer.clearLayers(); current = [];
+    const c = data.center, r = parseFloat(radius.value) * 1000;
+    L.marker([c.lat, c.lon], {icon: centerIcon, keyboard: false}).addTo(layer).bindPopup('Search center');
+    const circle = L.circle([c.lat, c.lon], {radius: r, color: '#0d9488', weight: 1.5, dashArray: '6 6', fillColor: '#0d9488', fillOpacity: 0.06}).addTo(layer);
+    map.fitBounds(circle.getBounds());
+    centerLabel = c.label;
+    showWarn(c.supported === false ? c.city : null);
+    data.companies.forEach(co => {
+      const link = (u, t) => u && /^https?:/.test(u)
+        ? `<a href="${encodeURI(u)}" target="_blank" rel="noopener" aria-label="${t} for ${esc(co.name)} (opens in a new tab)">${t}</a>` : '';
+      const m = L.circleMarker([co.lat, co.lon], {radius: 8, weight: 2, color: '#fff', fillOpacity: 1}).addTo(layer);
+      const li = document.createElement('li');
+      const dot = document.createElement('i'); dot.className = 'dot';
+      const refresh = () => {
+        const col = colorOf(co);
+        m.setStyle({fillColor: col}); dot.style.background = col;
+        selects.forEach(s => s.value = co.status);
+        applyFilter();
+      };
+      const selects = [statusSelect(co, refresh), statusSelect(co, refresh)];
+
+      const links = link(co.website, 'Website') + link(co.careers, 'Careers') + link(co.linkedin, 'LinkedIn');
+      const meta = `${esc(co.category)}${co.size ? ' · ' + esc(co.size) + ' employees' : ''}`;
+      const addr = co.address ? `${esc(co.address)}${co.approx ? ' (approx.)' : ''}` : 'Address not listed (approximate location)';
+      const details = `<p class="meta">${meta}</p><p class="addr">${addr}</p>` + (links ? `<div class="links">${links}</div>` : '');
+
+      const top = document.createElement('div'); top.className = 'card-top';
+      const main = document.createElement('div'); main.className = 'card-main';
+      const nameBtn = document.createElement('button');
+      nameBtn.type = 'button'; nameBtn.className = 'name'; nameBtn.textContent = co.name;
+      nameBtn.title = 'Show on map';
+      const body = document.createElement('div'); body.innerHTML = details;
+      main.append(nameBtn, body);
+      const dist = document.createElement('span'); dist.className = 'dist'; dist.textContent = `${co.distance_km} km`;
+      top.append(dot, main, dist);
+      li.append(top, selects[0]);
+
+      const pop = document.createElement('div');
+      pop.innerHTML = `<div class="name">${esc(co.name)}</div>${details}`;
+      pop.append(selects[1]);
+      m.bindPopup(pop);
+
+      const show = () => { map.setView([co.lat, co.lon], 16); m.openPopup(); };
+      li.onclick = show;
+      nameBtn.onclick = e => { e.stopPropagation(); show(); };
+      body.onclick = e => { if (e.target.closest('a')) e.stopPropagation(); };
+      list.appendChild(li);
+      current.push({co, m, li});
+      const col = colorOf(co); m.setStyle({fillColor: col}); dot.style.background = col;
+    });
+    renderCategories();
+    if (!data.companies.length) {
+      emptyEl.innerHTML = '<strong>No companies in range</strong>Try a larger radius or a different location.';
+      emptyEl.hidden = false;
+    }
+    applyFilter();
+    if (!data.companies.length) setStatus(`No companies found near ${centerLabel}`);
+  } catch {
+    setStatus('Something went wrong reaching the server. Check your connection and try again.', 'error');
+  } finally {
+    go.disabled = false; go.textContent = 'Search';
+    list.removeAttribute('aria-busy');
+  }
+};
+applyFilter();
+
+// Restore a search from the URL, e.g. /?location=Herzliya&radius=3
+{
+  const p = new URLSearchParams(location.search);
+  if (p.get('location')) {
+    loc.value = p.get('location');
+    if (p.get('radius')) radius.value = p.get('radius');
+    document.getElementById('f').requestSubmit();
+  }
+}
+
+// Warning icon in the address box when the searched city isn't a best-covered one
+const warnEl = document.getElementById('locWarn');
+function showWarn(city) {
+  warnEl.hidden = !city;
+  warnEl.parentElement.classList.toggle('has-warn', !!city);
+  if (city) {
+    const msg = `${city} is not a supported city: it has fewer data sources than the supported cities, so results may be incomplete.`;
+    warnEl.title = msg; warnEl.setAttribute('aria-label', msg);
+  }
+}
+document.getElementById('loc').addEventListener('input', () => showWarn(null));
+
+// Supported-cities popup
+const citiesDlg = document.getElementById('citiesDlg');
+document.getElementById('citiesBtn').addEventListener('click', async () => {
+  const ul = document.getElementById('citiesList');
+  ul.innerHTML = '<li>Loading…</li>';
+  citiesDlg.showModal();
+  try {
+    const d = await (await fetch('/api/cities')).json();
+    ul.innerHTML = d.cities.map(c => `<li>${esc(c)}</li>`).join('') || '<li>None</li>';
+  } catch { ul.innerHTML = '<li>Could not load the list.</li>'; }
+});
+document.getElementById('citiesClose').addEventListener('click', () => citiesDlg.close());
+citiesDlg.addEventListener('click', e => { if (e.target === citiesDlg) citiesDlg.close(); });
+</script>
+</body>
+</html>
