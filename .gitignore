@@ -1,3 +1,10 @@
 *.db
 __pycache__/
 .claude/
+.env
+data/reports/
+*.db-shm
+*.db-wal
+data/guidestar_raw.json
+data/pituchim_raw.json
+data/update.log

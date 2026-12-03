@@ -7,6 +7,8 @@ SQLite is used because it is a single file, needs no server, ships with Python a
 plenty for ~10k rows. The schema is plain SQL (schema.sql), so moving to PostgreSQL
 later is mostly a matter of changing types and the timestamp default.
 """
+import hashlib
+import json
 import re
 import sqlite3
 from pathlib import Path
@@ -17,8 +19,20 @@ SCHEMA = Path(__file__).parent / "schema.sql"
 # Tables with an updated_at column; a trigger keeps it current on every UPDATE.
 UPDATED_AT_TABLES = [
     "dim_source", "dim_category", "dim_size", "dim_city", "dim_company",
-    "dim_company_location", "bridge_company_source", "geocode_cache",
+    "dim_company_location", "dim_dead_company", "bridge_company_source", "geocode_cache",
+    "fact_problematic_location",
 ]
+
+
+# The address columns of dim_company_location that sources write and humans/agents may correct.
+ADDR_COLS = ["city_id", "street_name", "house_number", "address_text", "lat", "lon", "is_address_ok", "address_issue"]
+
+
+def addr_hash(row):
+    """Fingerprint of a location's address columns (row = dict or sqlite3.Row)."""
+    vals = [row[c] for c in ADDR_COLS]
+    vals[4:6] = [None if v is None else round(float(v), 6) for v in vals[4:6]]
+    return hashlib.sha1(json.dumps(vals, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
 def connect(path=DB_PATH):
@@ -49,7 +63,8 @@ def migrate(con):
     (create new, copy, drop old, rename). Views are dropped first and re-created by schema.sql.
     """
     exists = lambda t: con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone()
-    if not exists("dim_source") or (_has_col(con, "dim_source", "source_guid") and _has_col(con, "dim_company", "source_guids")):
+    if not exists("dim_source") or (_has_col(con, "dim_source", "source_guid") and _has_col(con, "dim_company", "source_guids")
+                                    and (not exists("dim_company_location") or _has_col(con, "dim_company_location", "is_address_ok"))):
         return
     con.commit()
     con.execute("PRAGMA foreign_keys = OFF")
@@ -74,6 +89,19 @@ def migrate(con):
                                c.is_active, c.created_at, c.updated_at FROM dim_company c""")
             con.execute("DROP TABLE dim_company")
             con.execute("ALTER TABLE dim_company_new RENAME TO dim_company")
+        if not _has_col(con, "dim_company_location", "is_address_ok"):
+            # approximate (city-level / name-geocoded) pins become problematic addresses with no coordinates
+            con.execute(_create_sql("dim_company_location").replace("dim_company_location (", "dim_company_location_new (", 1))
+            con.execute("""INSERT INTO dim_company_location_new (location_id, location_key, company_id, city_id, street_name, house_number,
+                               address_text, lat, lon, is_address_ok, address_issue, is_active, created_at, updated_at)
+                           SELECT location_id, location_key, company_id, city_id, street_name, house_number, address_text,
+                               CASE WHEN is_approx = 0 THEN lat END, CASE WHEN is_approx = 0 THEN lon END, 1 - is_approx,
+                               CASE WHEN is_approx = 0 THEN NULL
+                                    WHEN street_name IS NULL THEN 'no street address in source'
+                                    ELSE 'street not found by geocoder' END,
+                               is_active, created_at, updated_at FROM dim_company_location""")
+            con.execute("DROP TABLE dim_company_location")
+            con.execute("ALTER TABLE dim_company_location_new RENAME TO dim_company_location")
         bad = con.execute("PRAGMA foreign_key_check").fetchall()
         if bad:
             raise sqlite3.IntegrityError(f"foreign key problems after migration: {bad[:3]}")
@@ -88,6 +116,13 @@ def migrate(con):
 def init_schema(con):
     migrate(con)
     con.executescript(SCHEMA.read_text(encoding="utf-8"))
+    if not _has_col(con, "dim_company_location", "src_address_hash"):
+        con.execute("ALTER TABLE dim_company_location ADD COLUMN src_address_hash TEXT")
+    if con.execute("SELECT 1 FROM dim_company_location WHERE src_address_hash IS NULL LIMIT 1").fetchone():
+        # first time (or after a rebuild): addresses as they are now count as "what the source wrote"
+        con.execute("DROP TRIGGER IF EXISTS trg_dim_company_location_updated_at")  # a backfill isn't a real change
+        for r in con.execute(f"SELECT location_id, {', '.join(ADDR_COLS)} FROM dim_company_location WHERE src_address_hash IS NULL").fetchall():
+            con.execute("UPDATE dim_company_location SET src_address_hash = ? WHERE location_id = ?", (addr_hash(r), r["location_id"]))
     for t in UPDATED_AT_TABLES:
         # WHEN guard: only bump when the UPDATE didn't set updated_at itself (no loops).
         con.execute(f"""
@@ -104,7 +139,8 @@ def current_rows(con):
     out = []
     for r in con.execute("SELECT * FROM v_company_location_flat"):
         d = dict(r)
-        d["multinational"], d["approx"] = bool(d["multinational"]), bool(d["approx"])
+        d["multinational"], d["address_ok"] = bool(d["multinational"]), bool(d.pop("is_address_ok"))
+        d["issue"] = d.pop("address_issue")
         for k in ("description", "careers", "linkedin", "address", "street_name", "house_number", "city"):
             d[k] = d[k] or ""
         d["size"], d["category"], d["website"] = d["size"] or "", d["category"] or "", d["website"] or ""

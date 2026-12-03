@@ -65,7 +65,7 @@ def find_companies(lat, lon, radius_km):
         d = haversine_km(lat, lon, r["lat"], r["lon"])
         if d <= radius_km:
             c = dict(r)
-            c["multinational"], c["approx"] = bool(c["multinational"]), bool(c["approx"])
+            c["multinational"] = bool(c["multinational"])
             found.append({**c, "distance_km": round(d, 2)})
     found.sort(key=lambda c: c["distance_km"])
     return found
@@ -117,7 +117,7 @@ def cities():
 
 @app.route("/")
 def index():
-    total = db().execute("SELECT COUNT(*) FROM v_company_location_flat").fetchone()[0]
+    total = db().execute("SELECT COUNT(*) FROM v_company_location_flat WHERE is_address_ok = 1").fetchone()[0]
     return render_template("index.html", max_radius=MAX_RADIUS_KM, total=total)
 
 

@@ -11,10 +11,12 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from db import connect
+from db import ADDR_COLS, addr_hash, connect
 
 DATA = Path(__file__).parent / "data"
 GOV_PREFIX = "gov-"
+GS_PREFIX = "gs-"    # location_key prefix of Guidestar locations (owned by load_guidestar.py)
+PIT_PREFIX = "pit-"  # ... and of Pituchim companies/locations (owned by load_pituchim.py)
 
 # Reference data. city '*' = the source applies to every city.
 SOURCES = {
@@ -26,6 +28,10 @@ SOURCES = {
         source_name="Guidestar", city="תל אביב-יפו",
         source_url=None, license=None,
         description="Guidestar data supplied by the project owner; covers Tel Aviv only."),
+    "pituchim": dict(
+        source_name="Pituchim", city="*",
+        source_url="https://pituchim.com/he/startups", license=None,
+        description="Israeli startups and tech companies directory (pituchim.com); city-level locations only."),
     "gov": dict(
         source_name="mr.gov.il government websites", city="*",
         source_url="https://mr.gov.il/ilgstorefront/he/gov-websites", license=None,
@@ -69,11 +75,12 @@ def dim_ids(con, table, col, names):
     return {r[col]: r[pk] for r in con.execute(f"SELECT {pk}, {col} FROM {table}")}
 
 
-def sync(con, table, key_col, pk_col, incoming, cols):
+def sync(con, table, key_col, pk_col, incoming, cols, on_missing=None):
     """Upsert `incoming` ({key: {col: value}}) into `table`. Returns (new, updated, removed, ids).
 
     Existing rows are compared column by column and only UPDATEd when something differs
-    (so updated_at means "really changed"). Keys not in `incoming` get is_active = 0.
+    (so updated_at means "really changed"). Keys not in `incoming` get is_active = 0, unless
+    on_missing(old_row) returns True (it handled the row itself, e.g. another source still owns it).
     """
     existing = {r[key_col]: r for r in con.execute(f"SELECT * FROM {table}")}
     new = updated = removed = 0
@@ -90,10 +97,45 @@ def sync(con, table, key_col, pk_col, incoming, cols):
             updated += 1
     for key, old in existing.items():
         if key not in incoming and old["is_active"] == 1:
+            if on_missing and on_missing(old):
+                continue
             con.execute(f"UPDATE {table} SET is_active = 0 WHERE {pk_col} = ?", (old[pk_col],))
             removed += 1
     ids = {r[key_col]: r[pk_col] for r in con.execute(f"SELECT {key_col}, {pk_col} FROM {table}")}
     return new, updated, removed, ids
+
+
+def dead_keys(con):
+    return {r[0] for r in con.execute("SELECT company_key FROM dim_dead_company")}
+
+
+def apply_dead(con):
+    """Deactivate every active company (and its locations) whose key is in dim_dead_company. Returns the count."""
+    con.execute("""UPDATE dim_company_location SET is_active = 0 WHERE is_active = 1 AND company_id IN
+                   (SELECT company_id FROM dim_company WHERE company_key IN (SELECT company_key FROM dim_dead_company))""")
+    return con.execute("""UPDATE dim_company SET is_active = 0 WHERE is_active = 1
+                          AND company_key IN (SELECT company_key FROM dim_dead_company)""").rowcount
+
+
+def mark_dead(con, source_key, dead, reason):
+    """Record companies a source reports as dead: dead = [(company_key, name)]. Returns how many were new."""
+    s = SOURCES[source_key]
+    sid = con.execute("SELECT source_id FROM dim_source WHERE source_name = ? AND city = ?", (s["source_name"], s["city"])).fetchone()[0]
+    new = 0
+    with con:
+        for key, name in dead:
+            new += con.execute("""INSERT OR IGNORE INTO dim_dead_company (company_key, name, source_id, reason) VALUES (?, ?, ?, ?)""",
+                               (key, name, sid, reason)).rowcount
+        apply_dead(con)
+    return new
+
+
+def strip_mine(con, old, mine):
+    """Company vanished from techmap/gov: if another source still lists it, drop only our GUID and keep it active."""
+    others = [g for g in json.loads(old["source_guids"]) if g not in mine]
+    if others:
+        con.execute("UPDATE dim_company SET source_guids = ? WHERE company_id = ?", (json.dumps(others), old["company_id"]))
+    return bool(others)
 
 
 def import_rows(con, rows, run_type, statuses=None, cache=None):
@@ -102,6 +144,9 @@ def import_rows(con, rows, run_type, statuses=None, cache=None):
     One transaction. Returns the change counts; the caller prints them.
     """
     statuses, cache = statuses or {}, cache or {}
+    dead = dead_keys(con)
+    dead_skipped = sum(company_key(r["id"]) in dead for r in rows)
+    rows = [r for r in rows if company_key(r["id"]) not in dead]  # known-dead companies never (re)enter
     started = now()
     with con:  # one transaction: commit on success, roll back on any error
         run_id = con.execute("INSERT INTO fact_etl_run (run_type, started_at, run_status) VALUES (?, ?, 'running')",
@@ -121,6 +166,10 @@ def import_rows(con, rows, run_type, statuses=None, cache=None):
         cities = dim_ids(con, "dim_city", "city_name", {city_of(r) for r in rows} - {None})
 
         # companies: one per company_key, attributes taken from its first row
+        # This run only covers techmap + gov. Companies also supplied by other sources (guidestar)
+        # keep those GUIDs, and are not deactivated just because techmap/gov dropped them.
+        mine = {source_guids["techmap"], source_guids["gov"]}
+        prior = {r["company_key"]: json.loads(r["source_guids"]) for r in con.execute("SELECT company_key, source_guids FROM dim_company")}
         companies, locations, company_source = {}, {}, {}
         for r in rows:
             ck = company_key(r["id"])
@@ -129,20 +178,39 @@ def import_rows(con, rows, run_type, statuses=None, cache=None):
                 category_id=cats.get(nz(r["category"])), size_id=sizes.get(nz(r["size"])),
                 website_url=nz(r["website"]), careers_url=nz(r["careers"]), linkedin_url=nz(r["linkedin"]),
                 is_multinational=int(bool(r["multinational"])),
-                source_guids=json.dumps([source_guids["gov" if ck.startswith(GOV_PREFIX) else "techmap"]])))
+                source_guids=None))
+            g = source_guids["gov" if ck.startswith(GOV_PREFIX) else "techmap"]
+            companies[ck]["source_guids"] = json.dumps([*(x for x in prior.get(ck, []) if x not in mine), g])
             company_source[ck] = source_ids["gov" if ck.startswith(GOV_PREFIX) else "techmap"]
         c_new, c_upd, c_rem, company_ids = sync(
             con, "dim_company", "company_key", "company_id", companies,
-            ["name", "description", "category_id", "size_id", "website_url", "careers_url", "linkedin_url", "is_multinational", "source_guids"])
+            ["name", "description", "category_id", "size_id", "website_url", "careers_url", "linkedin_url", "is_multinational", "source_guids"],
+            on_missing=lambda old: strip_mine(con, old, mine))
 
+        # An address edited by hand (or fixed by the address agent) no longer matches the fingerprint of what a
+        # loader last wrote. Such a location is "locked": its address columns are never overwritten.
+        current = {r["location_key"]: r for r in con.execute(
+            f"SELECT location_key, src_address_hash, {', '.join(ADDR_COLS)} FROM dim_company_location")}
+        locked = 0
         for r in rows:
-            locations[r["id"]] = dict(
+            lat, lon = r.get("lat"), r.get("lon")
+            ok = lat is not None and lon is not None
+            vals = dict(
                 company_id=company_ids[company_key(r["id"])], city_id=cities.get(city_of(r)),
                 street_name=nz(r.get("street")), house_number=nz(r.get("house_number")),
-                address_text=nz(r["address"]), lat=float(r["lat"]), lon=float(r["lon"]), is_approx=int(bool(r["approx"])))
+                address_text=nz(r["address"]), lat=float(lat) if ok else None, lon=float(lon) if ok else None,
+                is_address_ok=int(ok), address_issue=None if ok else (r.get("issue") or "address could not be located"))
+            old = current.get(r["id"])
+            if old is not None and old["src_address_hash"] and addr_hash(old) != old["src_address_hash"]:
+                vals.update({c: old[c] for c in ADDR_COLS}, src_address_hash=old["src_address_hash"])
+                locked += 1
+            else:
+                vals["src_address_hash"] = addr_hash(vals)
+            locations[r["id"]] = vals
         l_new, l_upd, l_rem, location_ids = sync(
             con, "dim_company_location", "location_key", "location_id", locations,
-            ["company_id", "city_id", "street_name", "house_number", "address_text", "lat", "lon", "is_approx"])
+            ["company_id", "city_id", "street_name", "house_number", "address_text", "lat", "lon", "is_address_ok", "address_issue", "src_address_hash"],
+            on_missing=lambda old: old["location_key"].startswith((GS_PREFIX, PIT_PREFIX)))
 
         # company <-> source links, refreshing last_seen_at for everything present now
         t = now()
@@ -168,15 +236,16 @@ def import_rows(con, rows, run_type, statuses=None, cache=None):
                            WHERE lat IS NOT excluded.lat OR lon IS NOT excluded.lon OR miss_at IS NOT excluded.miss_at""",
                         (q, e.get("lat"), e.get("lon"), e.get("miss_at")))
 
+        apply_dead(con)
         con.execute("""UPDATE fact_etl_run SET finished_at = ?, run_status = 'success',
                        companies_new = ?, companies_updated = ?, companies_removed = ?,
                        locations_new = ?, locations_updated = ?, locations_removed = ?, note = ?
                        WHERE run_id = ?""",
                     (now(), c_new, c_upd, c_rem, l_new, l_upd, l_rem,
-                     f"{len(rows)} json rows; {skipped} status entries had no matching location" if skipped else f"{len(rows)} json rows",
+                     f"{len(rows)} rows; {dead_skipped} skipped as dead" + (f"; {skipped} status entries had no matching location" if skipped else ""),
                      run_id))
 
-    return dict(c_new=c_new, c_upd=c_upd, c_rem=c_rem, l_new=l_new, l_upd=l_upd, l_rem=l_rem, skipped=skipped)
+    return dict(locked=locked, dead_skipped=dead_skipped, c_new=c_new, c_upd=c_upd, c_rem=c_rem, l_new=l_new, l_upd=l_upd, l_rem=l_rem, skipped=skipped)
 
 
 def main():

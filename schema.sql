@@ -80,12 +80,21 @@ CREATE TABLE IF NOT EXISTS dim_company_location (
     street_name   TEXT,                         -- NULL when the source has no street
     house_number  TEXT,
     address_text  TEXT,                         -- as displayed in the app
-    lat           REAL NOT NULL,
-    lon           REAL NOT NULL,
-    is_approx     INTEGER NOT NULL DEFAULT 0 CHECK (is_approx IN (0, 1)),  -- 1 = city-level / name-geocoded guess
+    -- Address quality. is_address_ok = 1: exact coordinates. 0: the address is problematic
+    -- (not found / missing / ambiguous) and lat/lon stay NULL - no guessed or approximate pin.
+    -- A separate agent resolves these: it sets lat, lon, is_address_ok = 1 and clears address_issue.
+    lat              REAL,
+    lon              REAL,
+    is_address_ok    INTEGER NOT NULL DEFAULT 1 CHECK (is_address_ok IN (0, 1)),
+    address_issue    TEXT,                      -- why it is problematic (NULL when ok)
+    -- Fingerprint of the address exactly as a loader last wrote it (see db.addr_hash). If the row no
+    -- longer matches it, someone edited the address by hand / the address agent fixed it, and loaders leave it alone.
+    src_address_hash TEXT,
     is_active     INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
-    updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+    updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    CHECK ((is_address_ok = 1 AND lat IS NOT NULL AND lon IS NOT NULL AND address_issue IS NULL)
+        OR (is_address_ok = 0 AND lat IS NULL AND lon IS NULL AND address_issue IS NOT NULL))
 );
 -- The street index. Leading column is street_name, so it serves "by street name"
 -- as well as "street in city" and "exact building" lookups.
@@ -94,6 +103,20 @@ CREATE INDEX IF NOT EXISTS idx_location_street
 CREATE INDEX IF NOT EXISTS idx_location_company ON dim_company_location (company_id);
 CREATE INDEX IF NOT EXISTS idx_location_city    ON dim_company_location (city_id);
 CREATE INDEX IF NOT EXISTS idx_location_latlon  ON dim_company_location (lat, lon);
+
+-- Companies known to be dead (struck off, dissolved, inactive at the source). A company whose
+-- company_key is listed here is never (re)activated by any loader, and is deactivated if present.
+-- Delete the row to bring a company back on the next load.
+CREATE TABLE IF NOT EXISTS dim_dead_company (
+    dead_id      INTEGER PRIMARY KEY,
+    company_key  TEXT NOT NULL UNIQUE,          -- same key as dim_company.company_key
+    name         TEXT,
+    source_id    INTEGER REFERENCES dim_source (source_id),  -- who reported it dead
+    reason       TEXT,
+    detected_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
 
 ------------------------------------------------------------------ bridge
 
@@ -138,6 +161,52 @@ CREATE TABLE IF NOT EXISTS fact_etl_run (
     created_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 
+------------------------------------------------------------------ address agents
+
+-- Locations the address agents could not fix (code + LLM both failed). The dim_company_location
+-- row stays (is_address_ok = 0), so the app and views keep working; this table says who failed and why.
+CREATE TABLE IF NOT EXISTS fact_problematic_location (
+    problem_id     INTEGER PRIMARY KEY,
+    location_id    INTEGER NOT NULL UNIQUE REFERENCES dim_company_location (location_id),
+    company_id     INTEGER NOT NULL REFERENCES dim_company (company_id),
+    agent          TEXT NOT NULL,
+    reason         TEXT NOT NULL,
+    attempts_json  TEXT NOT NULL DEFAULT '[]',   -- what was tried: [{method, outcome, detail}, ...]
+    status         TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
+    created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    updated_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+-- Audit trail of every agent attempt. Also keeps a case from being retried on every run.
+CREATE TABLE IF NOT EXISTS fact_agent_attempt (
+    attempt_id   INTEGER PRIMARY KEY,
+    run_id       INTEGER REFERENCES fact_etl_run (run_id),
+    agent        TEXT NOT NULL,
+    target_type  TEXT NOT NULL CHECK (target_type IN ('location', 'company')),
+    target_id    INTEGER NOT NULL,
+    method       TEXT NOT NULL CHECK (method IN ('code', 'llm')),
+    outcome      TEXT NOT NULL,                  -- fixed | handoff | fail
+    detail       TEXT,
+    tokens       INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_attempt_target ON fact_agent_attempt (agent, target_type, target_id, created_at);
+
+-- Things the agents could not fill. Feeds the report that is sent to the owner;
+-- reported_at is set once an item has been included in a report.
+CREATE TABLE IF NOT EXISTS fact_unresolved_item (
+    item_id      INTEGER PRIMARY KEY,
+    run_id       INTEGER REFERENCES fact_etl_run (run_id),
+    agent        TEXT NOT NULL,
+    company_id   INTEGER NOT NULL REFERENCES dim_company (company_id),
+    location_id  INTEGER REFERENCES dim_company_location (location_id),
+    missing      TEXT NOT NULL,                  -- e.g. 'city', 'house_number', 'website', 'linkedin'
+    note         TEXT,
+    reported_at  TEXT,
+    created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_unresolved_open ON fact_unresolved_item (reported_at);
+
 ------------------------------------------------------------------ support
 
 -- Nominatim answers, so a name/address is never looked up twice (was geocode_cache.json).
@@ -169,7 +238,7 @@ SELECT l.location_key AS id, c.name, c.description, cat.category_name AS categor
        sz.size_name AS size, c.website_url AS website, c.careers_url AS careers,
        c.linkedin_url AS linkedin, c.is_multinational AS multinational,
        l.address_text AS address, ci.city_name AS city, l.street_name, l.house_number,
-       l.lat, l.lon, l.is_approx AS approx,
+       l.lat, l.lon, l.is_address_ok, l.address_issue,
        COALESCE(s.status, 'new') AS status, s.status_at
 FROM dim_company_location l
 JOIN dim_company c ON c.company_id = l.company_id
@@ -187,7 +256,17 @@ SELECT ci.city_name, l.street_name, l.house_number,
 FROM dim_company_location l
 JOIN dim_company c ON c.company_id = l.company_id
 JOIN dim_city ci ON ci.city_id = l.city_id
-WHERE l.is_active = 1 AND c.is_active = 1 AND l.is_approx = 0
+WHERE l.is_active = 1 AND c.is_active = 1 AND l.is_address_ok = 1
   AND l.street_name IS NOT NULL AND l.house_number IS NOT NULL
 GROUP BY l.city_id, l.street_name, l.house_number
 HAVING COUNT(DISTINCT l.company_id) > 1;
+
+-- Work queue for the address-fixing agent: active locations whose address is problematic.
+CREATE VIEW IF NOT EXISTS v_address_issues AS
+SELECT l.location_id, l.location_key, c.company_id, c.company_key, c.name AS company_name,
+       ci.city_name AS city, l.street_name, l.house_number, l.address_text, l.address_issue,
+       c.website_url, c.source_guids
+FROM dim_company_location l
+JOIN dim_company c ON c.company_id = l.company_id
+LEFT JOIN dim_city ci ON ci.city_id = l.city_id
+WHERE l.is_active = 1 AND c.is_active = 1 AND l.is_address_ok = 0;

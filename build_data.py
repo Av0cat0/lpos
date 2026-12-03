@@ -1,19 +1,18 @@
 """Build data/companies.json from the mluggy/techmap dataset plus mr.gov.il.
 
 One row per company address. Addresses without coordinates are geocoded with
-Nominatim (street first, then city only as an approximate fallback).
+Nominatim by street address only: no approximate/city-level fallback. Addresses that can't be
+located are kept with is_address_ok = 0 and no coordinates, for a separate agent to resolve.
 Data: https://github.com/mluggy/techmap (ODbL 1.0, (c) Michael Lugassy).
 
 The second source is the government-websites page on mr.gov.il (six tabs of
 public bodies). It lists only names and websites, so those rows are located by
-geocoding the name and are always marked approximate.
+no address, so they are stored as problematic addresses (nothing is guessed from the name).
 """
 import hashlib
 import io
 import json
-import os
 import re
-import shutil
 import sys
 import time
 import zipfile
@@ -25,7 +24,7 @@ from urllib.parse import urlsplit
 import requests
 
 from db import backup_to, connect, current_rows, load_cache, save_cache
-from load_db import import_rows
+from load_db import GS_PREFIX, PIT_PREFIX, import_rows, mark_dead
 
 ZIP_URL = "https://github.com/mluggy/techmap/archive/refs/heads/main.zip"
 GOV_URL = "https://mr.gov.il/ilgstorefront/he/gov-websites"
@@ -163,7 +162,7 @@ def fetch_gov_rows():
                 "category": GOV_CATEGORIES.get(label, label), "size": "",
                 "website": url, "careers": "", "linkedin": "", "multinational": False,
                 "address": "", "street": "", "house_number": "", "city": "",
-                "lat": None, "lon": None, "approx": True,
+                "lat": None, "lon": None, "issue": "no street address in source",
             })
     return rows
 
@@ -182,17 +181,6 @@ def fetch_gov_source(old_rows):
     return fresh
 
 
-def gov_queries(name, category):
-    """Geocoding candidates for a gov body: its name, then simpler forms of it."""
-    queries = [name]
-    short = re.sub(r'\s*בע["״]מ\s*$', "", name)  # drop the "Ltd." suffix
-    if short != name:
-        queries.append(short)
-    if category == "Religious councils":  # "מועצה דתית <city>": fall back to the city
-        queries.append(re.sub(r"^מועצה דתית\s+", "", name))
-    return [(q, True) for q in queries]
-
-
 def linkedin_url(c):
     """Only the maintainer-supplied LinkedIn id/number is used - no guessing."""
     ref = c.get("linkedinId") or c.get("linkedinNum")
@@ -201,7 +189,8 @@ def linkedin_url(c):
 
 def main():
     con = connect()
-    old_rows = current_rows(con)
+    # only the rows of the sources this script covers (techmap + gov); Guidestar/Pituchim locations are loaded elsewhere
+    old_rows = [r for r in current_rows(con) if not r["id"].startswith((GS_PREFIX, PIT_PREFIX))]
     print("Downloading dataset...")
     r = requests.get(ZIP_URL, headers=HEADERS, timeout=120)
     r.raise_for_status()
@@ -210,14 +199,15 @@ def main():
     categories = json.loads(z.read(root + "categories.json"))
     sizes = json.loads(z.read(root + "sizes.json"))
 
-    rows, to_geocode = [], []
+    rows, to_geocode, dead = [], [], []
     for path in z.namelist():
         if not (path.startswith(root + "companies/") and path.endswith(".json")):
             continue
         c = json.loads(z.read(path))
-        if c.get("isActive") is False:
-            continue
         stem = path.rsplit("/", 1)[-1][:-5]  # company number
+        if c.get("isActive") is False:
+            dead.append((stem, c.get("name", "")))
+            continue
         for i, a in enumerate(c.get("addresses") or []):
             street = " ".join(str(p) for p in (a.get("street"), a.get("houseNumber")) if p)
             row = {
@@ -237,46 +227,47 @@ def main():
                 "city": str(a.get("city") or "").strip(),
                 "lat": a.get("lat"),
                 "lon": a.get("lon"),
-                "approx": False,
+                "issue": None,
             }
             rows.append(row)
             if row["lat"] is None or row["lon"] is None:
-                city = a.get("city") or ""
-                to_geocode.append((row, [(f"{street}, {city}", False), (city, True)]))
+                if street:
+                    to_geocode.append((row, [f"{street}, {a.get('city') or ''}".strip(", ")]))
+                else:
+                    row["issue"] = "no street address in source"
 
     print("Reading mr.gov.il...")
     for row in fetch_gov_source(old_rows):
         rows.append(row)
-        if row["lat"] is None:  # rows kept from the last run already have coordinates
-            to_geocode.append((row, gov_queries(row["name"], row["category"])))
 
     print(f"{len(rows)} addresses, {len(to_geocode)} need geocoding")
     cache = load_cache(con)
     try:
         for i, (row, candidates) in enumerate(to_geocode, 1):
-            for q, approx in candidates:
-                if not q.strip(", "):
-                    continue
+            for q in candidates:
                 hit = resolve(cache, q)
                 if hit:
                     row["lat"], row["lon"] = hit
-                    row["approx"] = approx
                     break
+            else:
+                row["issue"] = "street not found by geocoder"
             if i % 20 == 0:
                 print(f"  geocoded {i}/{len(to_geocode)}")
                 save_cache(con, cache)  # keep progress if the run is interrupted
     finally:
         save_cache(con, cache)
 
-    gov = [r for r in rows if r["id"].startswith(GOV_PREFIX)]
-    located = sum(r["lat"] is not None for r in gov)
-    print(f"mr.gov.il: {len(gov)} listed, {located} placed on the map, {len(gov) - located} skipped (no location found)")
-    rows = [r for r in rows if r["lat"] is not None and r["lon"] is not None]
+    bad = sum(r["lat"] is None for r in rows)
+    print(f"{len(rows)} locations: {len(rows) - bad} with coordinates, {bad} problematic addresses (kept, is_address_ok = 0)")
     if old_rows and len(rows) < len(old_rows) * MIN_KEEP_RATIO:
         sys.exit(f"Refusing to update the DB: new data has {len(rows)} rows vs {len(old_rows)} now.")
     if old_rows:
         backup_current(con)
     r = import_rows(con, rows, "daily_update")
+    newly_dead = mark_dead(con, "techmap", dead, "inactive in the techmap dataset")
+    print(f"Dead companies: {newly_dead} newly recorded, {r['dead_skipped']} incoming rows skipped as known-dead")
+    if r["locked"]:
+        print(f"Kept {r['locked']} hand-edited addresses untouched")
     print(f"Changes: {r['l_new']} new, {r['l_upd']} updated, {r['l_rem']} removed ({len(rows)} total)")
     print(f"Saved {len(rows)} locations to the database")
 

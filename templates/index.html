@@ -488,7 +488,7 @@ document.getElementById('f').onsubmit = async e => {
 
       const links = link(co.website, 'Website') + link(co.careers, 'Careers') + link(co.linkedin, 'LinkedIn');
       const meta = `${esc(co.category)}${co.size ? ' · ' + esc(co.size) + ' employees' : ''}`;
-      const addr = co.address ? `${esc(co.address)}${co.approx ? ' (approx.)' : ''}` : 'Address not listed (approximate location)';
+      const addr = co.address ? `${esc(co.address)}` : 'Address not listed';
       const details = `<p class="meta">${meta}</p><p class="addr">${addr}</p>` + (links ? `<div class="links">${links}</div>` : '');
 
       const top = document.createElement('div'); top.className = 'card-top';
