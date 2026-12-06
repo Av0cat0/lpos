@@ -29,12 +29,14 @@ class _AddressAgent(BaseAgent):
         if not confident(ans, ev) or not ans.get("street") or not ans.get("house_number"):
             return Result("fail", "model found no confident street address in the sources", tokens=tokens)
         street, number = str(ans["street"]).strip(), str(ans["house_number"]).strip()
-        if not search.grounded_address(ev, street, number):  # the model must not invent a number
-            return Result("fail", f"'{street} {number}' not found in any source text", tokens=tokens)
+        own = case_vars(row)["website_host"]
+        if not search.grounded_address(ev, street, number, row["name"], own):  # no invented or unrelated addresses
+            return Result("fail", f"'{street} {number}' not found on any source page that names the company", tokens=tokens)
         return self._finish(ctx, row, street, number, f"model ({ans['source_urls'][0]})", tokens)
 
     def _site_pages(self, row):
-        return web.site_pages(row["website_url"]) if row["website_url"] else []
+        url = row["website_url"]
+        return web.site_pages(url) if url and not web.is_directory(url) else []
 
 
 class PartialAddressAgent(_AddressAgent):

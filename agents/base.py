@@ -2,7 +2,7 @@
 import re
 from collections import Counter
 
-from agents import search, spec as spec_mod, store
+from agents import search, spec as spec_mod, store, web
 
 MIN_CONFIDENCE = 0.7  # LLM answers below this are rejected
 
@@ -41,8 +41,11 @@ def confident(answer, evidence=None):
 
 def case_vars(row, **extra):
     """Placeholder values for an agent definition's queries and task, from a location/company row."""
-    host = re.sub(r"^https?://(www\.)?", "", row.get("website_url") or "").split("/")[0]
-    return {"name": row.get("name"), "description": (row.get("description") or "none")[:300], "website": row.get("website_url") or "none", "website_host": host,
+    site = row.get("website_url")
+    if web.is_directory(site):  # a directory profile is not the company's website
+        site = None
+    host = re.sub(r"^https?://(www\.)?", "", site or "").split("/")[0]
+    return {"name": row.get("name"), "description": (row.get("description") or "none")[:300], "website": site or "none", "website_host": host,
             "city": row.get("city"), "street": row.get("street_name"), "house_number": row.get("house_number") or "unknown", **extra}
 
 

@@ -112,6 +112,22 @@ class Tests(unittest.TestCase):
         self.assertFalse(search.is_venue(reg))
         self.assertFalse(search.is_venue({"url": "https://acme.io/menu", "title": "Acme", "snippet": "", "text": ""}, "acme.io"))
 
+    def test_address_page_must_name_company(self):
+        def ev(url, title, text):
+            return search.Evidence([{"url": url, "title": title, "snippet": "", "text": text}])
+        addr = "הרצל 12, חיפה"
+        self.assertTrue(search.grounded_address(ev("https://r.co/1", "Acme Ltd", addr), "הרצל", "12", "Acme"))
+        self.assertTrue(search.grounded_address(ev("https://r.co/acme-ltd/", "company", addr), "הרצל", "12", "Acme"))
+        self.assertTrue(search.grounded_address(ev("https://r.co/1", "list", "Acme " + addr), "הרצל", "12", "Acme"))
+        self.assertFalse(search.grounded_address(ev("https://r.co/1", "Colmobil", addr), "הרצל", "12", "HydRoad"))
+        self.assertFalse(search.grounded_address(ev("https://r.co/1", "list", "Acme " + "x " * 600 + addr), "הרצל", "12", "Acme"))
+        self.assertTrue(search.grounded_address(ev("https://acme.io/c", "contact", addr), "הרצל", "12", "Acme", "acme.io"))
+
+    def test_directory_is_not_a_website(self):
+        self.assertTrue(web.is_directory("https://startupim.com/company/x"))
+        self.assertTrue(web.is_directory("https://www.checkid.co.il/company/x"))
+        self.assertFalse(web.is_directory("https://acme.io"))
+
     def test_parse_json(self):
         self.assertEqual(_parse_json('Here you go:\n```json\n{"found": false}\n```'), {"found": False})
         self.assertIsNone(_parse_json("no json"))

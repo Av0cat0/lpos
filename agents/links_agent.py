@@ -36,7 +36,7 @@ class LinksAgent(BaseAgent):
         return [m for m, v in (("website", row["website_url"]), ("linkedin", row["linkedin_url"])) if not v]
 
     def try_code(self, ctx, row):
-        if row["linkedin_url"] or not row["website_url"]:
+        if row["linkedin_url"] or not row["website_url"] or web.is_directory(row["website_url"]):
             return None  # nothing code can do without a website to read
         li = web.find_linkedin(web.site_pages(row["website_url"]))
         if li and (web.linkedin_matches(li, row["name"], row["website_url"]) or re.search(r"/company/\d+$", li)):
@@ -54,7 +54,7 @@ class LinksAgent(BaseAgent):
             return Result("fail", "model found no confident link in the sources", tokens=tokens)
         data = {}
         site = ans.get("website")
-        if "website" in want and isinstance(site, str) and site.startswith("http") and not search.SKIP_FETCH.search(site):
+        if "website" in want and isinstance(site, str) and site.startswith("http") and not search.SKIP_FETCH.search(site) and not web.is_directory(site):
             if search.grounded_url(ev, site) and web.url_alive(site):  # must be a result URL and live
                 data["website"] = site
         li = _clean_linkedin(ans.get("linkedin"))

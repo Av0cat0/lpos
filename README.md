@@ -208,10 +208,10 @@ The model never browses and never writes to the database. Code checks its answer
 | Check | Rule |
 |---|---|
 | Confidence gate | `found` is true, `confidence >= 0.7`, and at least one cited URL is among the supplied sources |
-| Address grounding | Street and house number appear next to each other in a source |
+| Address grounding | Street and house number appear next to each other in a source, and that page names the company (in its title or URL, or within 400 characters of the address) or is on the company's own domain |
 | City grounding | A single source mentions both the company name and the city; the geocoder knows the city |
 | Geocoding | The address resolves through Nominatim inside Israel's bounding box |
-| Website | The URL or host appears in the sources, is not a social network, and responds |
+| Website | The URL or host appears in the sources, is not a social network, directory or company-registry page, and responds |
 | LinkedIn | A `/company/` URL found in the sources whose slug equals the company name (generic words such as `ltd` or `technologies` ignored) or the label of the company's own domain. All-numeric slugs are accepted only from the company's own website |
 | Venue filter | Restaurant and shop pages are removed from the sources unless they are on the company's own domain |
 
@@ -329,11 +329,13 @@ The tests are offline: temporary databases, mocked search and model calls.
 
 Agent results should be spot-checked.
 
-- **Address sources are not all authoritative.** Business directories, phone listings and government office pages can
-  pass the checks and yield an address that is not the company's.
+- **Address sources are not all authoritative.** A page that names the company (or a namesake) can still give an address
+  that is not the company's. Registry pages that name a company only in Hebrew are rejected for English-named companies.
 - **Venue filtering is heuristic.** It relies on a host list and keywords, so it can miss venues or drop a legitimate page.
 - **Same-name companies** remain a source of false matches.
-- **Website links are not name-checked.** Directory or registry profile pages are sometimes stored as a company website.
+- **Website links are not name-checked.** A site belonging to a namesake can be stored. Directory and registry pages are
+  rejected (`web.is_directory`), but some source datasets already supply directory pages as websites; the agents do not
+  read those.
 - **LinkedIn name matching is strict.** It rejects some correct pages whose slug differs from the company name.
 - **Search availability varies.** DuckDuckGo timeouts and rate limits produce skips.
 - **Nominatim usage policy** limits geocoding to one request per second.

@@ -12,6 +12,17 @@ _CONTACT_HINT = re.compile(r"contact|about|צור|קשר|אודות|ליצירת
 _LINKEDIN = re.compile(r"https?://(?:[a-z]{2,3}\.)?linkedin\.com/company/[A-Za-z0-9_%\-.]+", re.I)
 
 
+# Directory and company-registry pages: fine as a source for an address, never a company's own website.
+_DIRECTORY = re.compile(r"startupim\.com|checkid\.co\.il|kycisrael\.com|israeli-companies\.com|info\.cap\.co\.il|"
+                        r"dunsguide\.co\.il|opencorporates\.com|opendatalei\.com|obudget\.org|theindex\.co\.il|"
+                        r"ica\.justice\.gov\.il|guidestar\.org\.il|(?<![a-z-])israel\.com", re.I)
+
+
+def is_directory(url):
+    host = re.sub(r"^https?://", "", str(url or "").strip().lower()).split("/")[0]
+    return bool(_DIRECTORY.search(host))
+
+
 def fetch(url, timeout=10):
     """Page HTML (truncated) or None."""
     try:

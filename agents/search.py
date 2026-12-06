@@ -1,6 +1,7 @@
 """Web search done in code (Ollama has no search tool): DuckDuckGo results + page text become the numbered
 sources the model reads. Also the code-side checks that an answer is really supported by those sources."""
 import re
+from urllib.parse import unquote
 import time
 
 from agents import web
@@ -99,13 +100,45 @@ def gather(queries, per_query=4, max_pages=2, page_chars=1200, own_host=None):
 
 # ------------------------------------------------------------ grounding checks (does a source back the answer?)
 
-def grounded_address(ev, street, number):
-    """True when some source has the street and the number next to each other (either order)."""
+NEAR_CHARS = 400  # how close to the address the company must be named, unless the page is about the company
+_NOT_NAME = {"io", "ai", "ltd", "inc", "llc", "limited", "co", "corp", "company", "group", "the", "israel", "technologies",
+             "technology", "tech", "systems", "solutions", "labs", "software", "בעמ", "חברה", "קבוצת", "טכנולוגיות"}
+
+
+def _name_pattern(name):
+    """Regex for the company's name: its first one or two distinctive words, adjacent (spaces/hyphens optional)."""
+    words = re.findall(r"[a-z0-9א-ת]+", _norm(re.sub(r"\(.*?\)", " ", name or "")))
+    words = ([w for w in words if w not in _NOT_NAME] or words)[:2]
+    if not words:
+        return None
+    return re.compile(r"(?<![a-z0-9])" + r"[\s\-_.]*".join(map(re.escape, words)) + r"(?![a-z0-9])")
+
+
+def names_company(source, name, pattern_match):
+    """True when this page names the company: in its title or URL, or within NEAR_CHARS of the address."""
+    pat = _name_pattern(name)
+    if not pat:
+        return False
+    if pat.search(_norm(f"{source['title']} {unquote(source['url'])}")):
+        return True
+    text = _norm(f"{source['title']} {source['snippet']} {source['text']}")
+    return any(pat.search(text[max(0, m.start() - NEAR_CHARS):m.end() + NEAR_CHARS]) for m in pattern_match.finditer(text))
+
+
+def grounded_address(ev, street, number, name=None, own_host=None):
+    """True when some source has the street and the number next to each other (either order) and, when `name`
+    is given, that same page names the company (or is on the company's own domain)."""
     st, no = _norm(re.sub(r"^(?:רחוב|רח['׳]?)\s+", "", street or "")), _norm(number)
     if not st or not no:
         return False
     pat = re.compile(rf"{re.escape(st)}[\s,\-]{{0,3}}{re.escape(no)}(?![\dא-ת])|(?<![\d]){re.escape(no)}[\s,\-]{{0,3}}{re.escape(st)}")
-    return any(pat.search(t) for t in ev.texts())
+    own = _host(own_host)
+    for source, text in zip(ev.sources, ev.texts()):
+        if not pat.search(text):
+            continue
+        if name is None or (own and _host(source["url"]) == own) or names_company(source, name, pat):
+            return True
+    return False
 
 
 def grounded_city(ev, city, company_name):
