@@ -38,13 +38,15 @@
   * { box-sizing: border-box; }
   html, body { height: 100%; }
   body {
-    margin: 0; display: flex; height: 100vh; height: 100dvh; overflow: hidden;
+    margin: 0; display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden;
     font: 400 15px/1.5 var(--font); color: var(--text); background: var(--bg);
     -webkit-font-smoothing: antialiased;
   }
   a { color: var(--primary); }
   :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  #app { flex: 1; display: flex; min-height: 0; }
 
   /* ---------- Sidebar ---------- */
   #side {
@@ -220,7 +222,7 @@
 
   /* ---------- Responsive ---------- */
   @media (max-width: 800px) {
-    body { flex-direction: column-reverse; overflow: hidden; }
+    #app { flex-direction: column-reverse; }
     #side { width: 100%; height: 58%; border-right: 0; border-top: 1px solid var(--border); }
     #map { flex: none; height: 42%; }
     .head { padding: 14px 16px 12px; }
@@ -239,6 +241,8 @@
 </style>
 </head>
 <body>
+{% set active = 'map' %}{% include '_nav.html' %}
+<div id="app">
 <aside id="side">
   <header class="head">
     <div class="brand">
@@ -309,6 +313,7 @@
   </footer>
 </aside>
 <div id="map" role="region" aria-label="Map of nearby companies"></div>
+</div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 const STALE_DAYS = 21;

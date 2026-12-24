@@ -1,3 +1,5 @@
 flask
 requests
 ddgs
+python-docx
+pypdf

@@ -4,11 +4,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
-from flask import Flask, g, jsonify, render_template, request
+from flask import Flask, Response, g, jsonify, render_template, request
 
+import cv
 from db import connect
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024  # CV uploads
 
 HEADERS = {"User-Agent": "JobRadar/1.0 (hitech company finder)"}
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
@@ -154,6 +156,65 @@ def search():
         return jsonify(error=f"Couldn't find '{location}' in Israel."), 404
     lat, lon, label, city = geo
     return jsonify(center={"lat": lat, "lon": lon, "label": label, "city": city, "supported": city_supported(city)}, companies=find_companies(lat, lon, radius))
+
+
+@app.route("/cv")
+def cv_page():
+    return render_template("cv.html")
+
+
+@app.route("/api/cv/tailor", methods=["POST"])
+def cv_tailor():
+    """Reorder an uploaded CV for a job (link or pasted text). Nothing is stored or sent anywhere else."""
+    f = request.files.get("cv")
+    if not f or not f.filename:
+        return jsonify(error="Upload your CV (.docx, .pdf or .txt)."), 400
+    job_url = request.form.get("job_url", "").strip()
+    job_text = request.form.get("job_text", "").strip()
+    title = ""
+    try:
+        cv_text = cv.extract_text(f.filename, f.read())
+        if not cv_text.strip():
+            return jsonify(error="No text found in that file (a scanned PDF? try a .docx)."), 422
+        if len(job_text) < 200:
+            if not job_url:
+                return jsonify(error="Add a link to the position, or paste the job description."), 400
+            title, job_text = cv.fetch_job(job_url)
+            if len(job_text) < 300:
+                return jsonify(error="Couldn't read that job page (it may need a login). Paste the job description instead."), 422
+        result = cv.tailor(cv_text, job_text, title, keep_role_order=request.form.get("keep_order", "1") == "1")
+    except ValueError as e:
+        return jsonify(error=str(e)), 422
+    except requests.RequestException as e:
+        return jsonify(error=f"Couldn't open the job link ({e.__class__.__name__}). Paste the job description instead."), 502
+    except Exception:  # corrupt/odd files from docx/pdf parsers
+        app.logger.exception("CV parse failed")
+        return jsonify(error="Couldn't read that file. Try saving it again as .docx or .pdf."), 422
+    result["job_title"] = title
+    result["reworded"] = 0
+    if request.form.get("mode") == "reword":
+        # Opt-in: rewording runs on the local Ollama model; nothing leaves this machine.
+        try:
+            result["sections"], result["ai_summary"], result["reworded"] = cv.reword(result["sections"], job_text, title, result["keywords"])
+            result["score_before"] = result["score"]
+            result.update(cv.coverage(result["weights"], result["sections"]))
+        except cv.AIUnavailable as e:
+            result["ai_error"] = str(e)
+        except ValueError as e:
+            result["ai_error"] = str(e)
+        except Exception:
+            app.logger.exception("CV reword failed")
+            result["ai_error"] = "AI rewording failed unexpectedly. Your CV was still rearranged."
+    return jsonify(result)
+
+
+@app.route("/api/cv/docx", methods=["POST"])
+def cv_docx():
+    sections = (request.get_json(silent=True) or {}).get("sections")
+    if not isinstance(sections, list) or not sections:
+        return jsonify(error="Nothing to export."), 400
+    return Response(cv.to_docx(sections), mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    headers={"Content-Disposition": 'attachment; filename="cv-tailored.docx"'})
 
 
 if __name__ == "__main__":

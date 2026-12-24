@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JobRadar – CV tailor</title>
+<meta name="description" content="Upload your CV, add a link to a position, and get the CV rearranged so the most relevant parts come first.">
+<meta name="theme-color" content="#0f766e">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f766e'/%3E%3Ccircle cx='16' cy='16' r='5' fill='none' stroke='white' stroke-width='2.5'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
+<style>
+  :root {
+    --bg: #f0fdfa; --surface: #ffffff; --surface-2: #e8f1f4; --text: #134e4a; --muted: #475569;
+    --border: #99f6e4; --border-strong: #64748b; --primary: #0f766e; --primary-hover: #115e59; --primary-soft: #ccfbf1;
+    --ring: #0d9488; --danger: #b91c1c; --danger-soft: #fef2f2; --amber: #92400e; --amber-soft: #fef3c7;
+    --radius-sm: 8px; --radius: 12px; --focus: 0 0 0 3px rgb(13 148 136 / .35);
+    --font: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --touch: 44px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; display: flex; flex-direction: column; height: 100vh; height: 100dvh; font: 400 15px/1.5 var(--font);
+         color: var(--text); background: var(--bg); -webkit-font-smoothing: antialiased; }
+  a { color: var(--primary); }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  main { flex: 1; min-height: 0; overflow: auto; padding: 24px 16px 40px; }
+  .wrap { max-width: 1180px; margin: 0 auto; display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 24px; align-items: start; }
+  h1 { margin: 0 0 4px; font-size: 22px; letter-spacing: -.02em; }
+  .lead { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; }
+  .card + .card { margin-top: 16px; }
+  h2 { margin: 0 0 12px; font-size: 15px; letter-spacing: -.01em; }
+
+  .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
+  .field label, .field .lbl { font-size: 13px; font-weight: 600; color: var(--muted); }
+  .hint { font-size: 12.5px; color: var(--muted); margin: 0; }
+  .control { width: 100%; min-height: var(--touch); padding: 8px 12px; font: inherit; font-size: 16px; color: var(--text); background: var(--surface);
+             border: 1px solid var(--border-strong); border-radius: var(--radius-sm); transition: border-color .15s, box-shadow .15s; }
+  textarea.control { resize: vertical; min-height: 96px; line-height: 1.45; }
+  .control:hover { border-color: var(--primary); }
+  .control:focus-visible { outline: none; border-color: var(--primary); box-shadow: var(--focus); }
+
+  .drop { position: relative; display: flex; align-items: center; gap: 12px; min-height: 76px; padding: 12px 14px; cursor: pointer;
+          border: 2px dashed var(--border-strong); border-radius: var(--radius); background: var(--bg); transition: border-color .15s, background .15s; }
+  .drop:hover, .drop.over { border-color: var(--primary); background: var(--primary-soft); }
+  .drop:focus-within { border-color: var(--primary); box-shadow: var(--focus); }
+  .drop input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  .drop svg { flex: none; color: var(--primary); }
+  .drop strong { display: block; font-size: 14px; }
+  .drop span { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+  .drop.has-file { border-style: solid; border-color: var(--primary); }
+
+  .or { display: flex; align-items: center; gap: 10px; margin: 0 0 16px; color: var(--muted); font-size: 12.5px; }
+  .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+  .check { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 18px; font-size: 14px; min-height: 28px; }
+  .check input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--primary); flex: none; }
+  .check small { display: block; color: var(--muted); font-size: 12.5px; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--touch); padding: 0 20px; font: 600 15px var(--font);
+         color: #fff; background: var(--primary); border: 0; border-radius: var(--radius-sm); cursor: pointer; transition: background .15s; }
+  .btn:hover { background: var(--primary-hover); }
+  .btn:disabled { opacity: .65; cursor: progress; }
+  .btn.block { width: 100%; }
+  .btn.ghost { color: var(--primary); background: var(--surface); border: 1px solid var(--primary); }
+  .btn.ghost:hover { background: var(--primary-soft); }
+  .spin { width: 16px; height: 16px; border: 2px solid rgb(255 255 255 / .4); border-top-color: #fff; border-radius: 50%; animation: spin .7s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  #msg { margin-top: 12px; font-size: 14px; min-height: 20px; }
+  #msg.err { color: var(--danger); background: var(--danger-soft); border-radius: var(--radius-sm); padding: 10px 12px; }
+
+  .empty { text-align: center; color: var(--muted); padding: 56px 24px; }
+  .empty svg { color: var(--primary); opacity: .7; margin-bottom: 8px; }
+  .score { display: flex; align-items: center; gap: 16px; }
+  .score .num { font-size: 40px; font-weight: 700; letter-spacing: -.03em; color: var(--primary); line-height: 1; }
+  .bar { flex: 1; height: 10px; background: var(--surface-2); border-radius: 99px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--primary); border-radius: 99px; transition: width .5s; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .chip { padding: 3px 10px; font-size: 13px; font-weight: 500; border-radius: 99px; background: var(--primary-soft); color: var(--primary-hover); }
+  .chip.miss { background: var(--amber-soft); color: var(--amber); }
+  .sub { margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .moves { margin: 0; padding-left: 20px; font-size: 14px; }
+  .moves li { margin: 2px 0; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+
+  .cv { padding: 28px 32px; background: #fff; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font-size: 14px; line-height: 1.5; }
+  .cv .name { font-size: 22px; font-weight: 700; letter-spacing: -.02em; }
+  .cv .hdr p { margin: 0; color: var(--muted); }
+  .cv h3 { margin: 20px 0 8px; padding-bottom: 4px; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--primary); border-bottom: 1px solid var(--border); }
+  .cv .role { margin: 0 0 12px; }
+  .cv .role .t { font-weight: 600; margin: 0; }
+  .cv ul { margin: 4px 0 0; padding-left: 20px; }
+  .cv li { margin: 2px 0; }
+  .cv p { margin: 2px 0; }
+  .cv mark, .ev mark { background: #fde68a; color: inherit; border-radius: 3px; padding: 0 2px; }
+  .cv mark.via, .ev mark.via { background: #fef3c7; box-shadow: inset 0 -2px 0 #f59e0b; }
+  .cv .hit { box-shadow: inset 3px 0 0 #f59e0b; padding-left: 8px; margin-left: -11px; border-radius: 2px; }
+  .legend { margin: 12px 0 0; font-size: 12.5px; color: var(--muted); }
+  .legend mark { background: #fde68a; border-radius: 3px; padding: 0 3px; color: inherit; }
+  .legend mark.via { background: #fef3c7; box-shadow: inset 0 -2px 0 #f59e0b; }
+  .chip .via { font-weight: 400; opacity: .85; }
+  .ev { margin: 0; padding-left: 20px; font-size: 14px; }
+  .ev li { margin: 6px 0; }
+  .ev .why { display: block; margin-top: 2px; font-size: 12.5px; color: var(--muted); }
+  [dir="auto"] { unicode-bidi: plaintext; }
+  .ai-note { margin-top: 10px; }
+  .notice { margin: 0 0 12px; padding: 10px 12px; font-size: 14px; border-radius: var(--radius-sm); background: var(--primary-soft); color: var(--primary-hover); }
+  .notice.warn { background: var(--amber-soft); color: var(--amber); }
+  .cv .rw { background: #f0fdfa; border-left: 3px solid var(--primary); padding-left: 8px; margin-left: -11px; border-radius: 2px; }
+  .cv li.rw { margin-left: -11px; }
+  .undo { margin-left: 8px; padding: 0 8px; min-height: 24px; font: 600 12px var(--font); color: var(--primary); background: none; border: 1px solid var(--border); border-radius: 99px; cursor: pointer; vertical-align: baseline; }
+  .undo:hover { background: var(--primary-soft); }
+  .newterm { margin-left: 6px; padding: 0 7px; font-size: 11.5px; font-weight: 600; color: var(--amber); background: var(--amber-soft); border-radius: 99px; white-space: nowrap; }
+
+  @media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } .cv { padding: 20px 16px; } }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+{% set active = 'cv' %}{% include '_nav.html' %}
+<main>
+<div class="wrap">
+  <section aria-labelledby="h-form">
+    <h1 id="h-form">CV tailor</h1>
+    <p class="lead">Upload your CV and point to a position. Your CV is reordered so what matches the role comes first. The plain button only reorders. The AI button also rewords your lines (nothing is invented) using the local Ollama model on this computer. Nothing is sent to the internet.</p>
+    <form class="card" id="form" novalidate>
+      <div class="field">
+        <span class="lbl" id="cv-lbl">Your CV</span>
+        <label class="drop" id="drop">
+          <input type="file" id="cv" name="cv" accept=".docx,.pdf,.txt,.md" aria-labelledby="cv-lbl" aria-describedby="cv-hint">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
+          <div><strong id="drop-title">Choose a file or drop it here</strong><span id="drop-sub">.docx, .pdf or .txt, up to 5 MB</span></div>
+        </label>
+        <p class="hint" id="cv-hint">Use standard headings (Experience, Skills, Education…). English or Hebrew.</p>
+      </div>
+      <div class="field">
+        <label for="url">Link to the position</label>
+        <input class="control" id="url" name="job_url" type="url" inputmode="url" placeholder="https://company.com/careers/software-engineer" autocomplete="off">
+      </div>
+      <p class="or">or paste the job description</p>
+      <div class="field">
+        <label for="text" class="sr-only">Job description</label>
+        <textarea class="control" id="text" name="job_text" placeholder="Paste the job description here. It is used instead of the link if both are given." dir="auto"></textarea>
+        <p class="hint">Some sites (LinkedIn, for example) need a login, so pasting is more reliable there.</p>
+      </div>
+      <label class="check"><input type="checkbox" id="keep" checked><span>Keep my jobs in their original order<small>Only the bullets inside each job are reordered. Untick to also rank roles and projects by relevance.</small></span></label>
+      <button class="btn block" id="go" type="submit">Rearrange my CV</button>
+      <button class="btn ghost block" id="go-ai" type="button" style="margin-top:10px">Rearrange &amp; reword with AI</button>
+      <p class="hint ai-note">The AI option also rewords your summary and bullets to use the job's language, without adding anything you didn't write. It runs on your local Ollama model (qwen3:14b), so it needs Ollama running and takes a few minutes.</p>
+      <div id="msg" role="status" aria-live="polite"></div>
+    </form>
+  </section>
+
+  <section aria-labelledby="h-res" aria-live="polite">
+    <h2 class="sr-only" id="h-res">Result</h2>
+    <div class="card empty" id="empty">
+      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>
+      <p>Your rearranged CV will appear here, with the job's keywords highlighted.</p>
+    </div>
+    <div id="result" hidden>
+      <div class="card">
+        <div id="ainote" hidden></div>
+        <div class="score"><div class="num" id="pct">0%</div><div style="flex:1"><div class="bar" aria-hidden="true"><i id="barfill" style="width:0"></i></div><p class="hint" style="margin-top:6px" id="jobline"></p></div></div>
+        <p class="sub">What the job asks for that your CV shows <span style="font-weight:400">(a tool you used can count as the requirement)</span></p><ul class="chips" id="matched"></ul>
+        <p class="sub">Your strongest evidence for this role</p><ol class="ev" id="strongest"></ol>
+        <p class="sub">Keywords it doesn't mention <span style="font-weight:400">(add them only if they're true for you)</span></p><ul class="chips" id="missing"></ul>
+        <p class="sub">What was reordered</p><ul class="moves" id="moves"></ul>
+      </div>
+      <div class="card">
+        <div class="actions">
+          <button class="btn" id="dl" type="button">Download .docx</button>
+          <button class="btn ghost" id="copy" type="button">Copy as text</button>
+        </div>
+        <p class="legend" style="margin:0 0 12px"><mark>Highlighted</mark> = matches the job. <mark class="via">Underlined</mark> = a tool of yours that counts as a job requirement (hover for which). A bar on the left marks lines that match several requirements.</p>
+        <article class="cv" id="cvout" aria-label="Rearranged CV"></article>
+      </div>
+    </div>
+  </section>
+</div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let current = null;
+
+// ---------- file picker ----------
+const fileIn = $('cv'), drop = $('drop');
+function showFile() {
+  const f = fileIn.files[0];
+  drop.classList.toggle('has-file', !!f);
+  $('drop-title').textContent = f ? f.name : 'Choose a file or drop it here';
+  $('drop-sub').textContent = f ? (f.size / 1024).toFixed(0) + ' KB, click to change' : '.docx, .pdf or .txt, up to 5 MB';
+}
+fileIn.addEventListener('change', showFile);
+['dragenter', 'dragover'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(e => drop.addEventListener(e, () => drop.classList.remove('over')));
+drop.addEventListener('drop', ev => { ev.preventDefault(); if (ev.dataTransfer.files.length) { fileIn.files = ev.dataTransfer.files; showFile(); } });
+
+// ---------- helpers ----------
+function say(text, err) { const m = $('msg'); m.textContent = text || ''; m.className = err ? 'err' : ''; }
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function escapeRx(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+// hits = [{s: the words as written in the CV, t: the job requirement they satisfy}]
+function highlight(parent, text, hits) {
+  if (!hits || !hits.length) { parent.append(text); return; }
+  const by = {};
+  hits.forEach(h => { (by[h.s.toLowerCase()] = by[h.s.toLowerCase()] || []).push(h.t); });
+  const rx = new RegExp('(?<![\\w+#])(' + Object.keys(by).map(escapeRx).sort((a, b) => b.length - a.length).join('|') + ')(?![\\w+#])', 'gi');
+  let last = 0, m;
+  while ((m = rx.exec(text))) {
+    parent.append(text.slice(last, m.index));
+    const terms = by[m[0].toLowerCase()] || [], same = terms.some(t => t.toLowerCase() === m[0].toLowerCase());
+    const mk = el('mark', same ? null : 'via', m[0]);
+    mk.title = same ? 'Matches the job keyword “' + terms[0] + '”' : 'Counts as “' + terms.join('”, “') + '” in the job posting';
+    parent.append(mk);
+    last = m.index + m[0].length;
+  }
+  parent.append(text.slice(last));
+}
+
+// A line the AI reworded: marked, with an undo that restores the original text and a note for borrowed job terms.
+function decorate(node, x) {
+  if (!x.orig) return;
+  node.classList.add('rw');
+  (x.new_terms || []).forEach(t => { const c = el('span', 'newterm', t); c.title = 'This term comes from the job posting and was not in your CV. Keep it only if it is true for you.'; node.append(c); });
+  const b = el('button', 'undo', 'Undo'); b.type = 'button'; b.title = 'Original: ' + x.orig.replace(/^\s*(?:[•·▪●◦■□\-–—*]|\d+[.)])\s+/, '');
+  b.addEventListener('click', () => { x.t = x.orig; x.m = x.orig_m; delete x.orig; delete x.orig_m; delete x.new_terms; current.reworded = Math.max(0, (current.reworded || 1) - 1); renderCV(current.sections); updateAiLine(); });
+  node.append(b);
+}
+
+const STRONG = 2;  // a line matching this many requirements (or more) gets the accent bar
+function renderCV(sections) {
+  const out = $('cvout'); out.replaceChildren();
+  sections.forEach(s => {
+    if (s.kind === 'header') {
+      const h = el('div', 'hdr');
+      (s.blocks[0] || []).forEach((x, i) => { const p = el('p', i === 0 ? 'name' : null); p.dir = 'auto'; p.textContent = x.t; h.append(p); });
+      out.append(h); return;
+    }
+    if (s.title) { const h3 = el('h3', null, s.title); h3.dir = 'auto'; out.append(h3); }
+    s.blocks.forEach(b => {
+      const box = el('div', 'role'); let ul = null;
+      b.forEach(x => {
+        if (x.k === 'bullet') {
+          if (!ul) { ul = el('ul'); box.append(ul); }
+          const li = el('li'); li.dir = 'auto'; highlight(li, x.t.replace(/^\s*(?:[•·▪●◦■□\-–—*]|\d+[.)])\s+/, ''), x.m); ul.append(li);
+          if ((x.m || []).length >= STRONG && !x.orig) li.classList.add('hit');
+          decorate(li, x);
+        } else {
+          ul = null;
+          const p = el('p', x.k === 'title' ? 't' : null); p.dir = 'auto'; highlight(p, x.t, x.m); box.append(p);
+          if (x.k !== 'title' && (x.m || []).length >= STRONG && !x.orig) p.classList.add('hit');
+          decorate(p, x);
+        }
+      });
+      out.append(box);
+    });
+  });
+}
+
+function asText(sections) {
+  const out = [];
+  sections.forEach(s => {
+    if (s.kind !== 'header' && s.title) out.push(s.title.toUpperCase());
+    s.blocks.forEach(b => { b.forEach(x => out.push((x.k === 'bullet' ? '• ' : '') + x.t.replace(/^\s*(?:[•·▪●◦■□\-–—*]|\d+[.)])\s+/, ''))); out.push(''); });
+  });
+  return out.join('\n').trim() + '\n';
+}
+
+function updateAiLine() {
+  const n = $('ainote'), r = current;
+  n.replaceChildren(); n.hidden = true; n.className = '';
+  if (r.ai_error) {
+    n.hidden = false; n.className = 'notice warn';
+    n.textContent = 'AI rewording didn’t run: ' + r.ai_error + ' Your CV was still rearranged.';
+  } else if (r.ai_summary !== undefined) {
+    n.hidden = false; n.className = 'notice';
+    const k = r.reworded || 0;
+    n.append(el('strong', null, k ? k + ' line' + (k === 1 ? '' : 's') + ' reworded. ' : 'No lines needed rewording. '));
+    n.append(document.createTextNode((r.ai_summary || '') + (k ? ' Lines marked in the CV below can be undone one by one. Check any amber term: it comes from the job posting, not your CV.' : '')));
+  }
+}
+
+function renderStrongest(r) {
+  const ol = $('strongest'); ol.replaceChildren();
+  (r.strongest || []).forEach(l => {
+    const li = el('li'); const t = el('span'); t.dir = 'auto'; highlight(t, l.t, l.m); li.append(t);
+    li.append(el('span', 'why', 'Matches: ' + l.terms.join(', ')));
+    ol.append(li);
+  });
+  if (!ol.children.length) ol.append(el('li', null, 'No line of your CV matches this posting closely.'));
+}
+
+function renderResult(r) {
+  current = r;
+  updateAiLine();
+  $('empty').hidden = true; $('result').hidden = false;
+  $('pct').textContent = r.score + '%';
+  $('barfill').style.width = r.score + '%';
+  $('jobline').textContent = (r.job_title ? r.job_title + ' · ' : '') + r.matched.length + ' of ' + r.keywords.length + ' job keywords found in your CV';
+  const fill = (id, items, cls) => { const u = $(id); u.replaceChildren(); items.forEach(t => u.append(el('li', 'chip' + (cls ? ' ' + cls : ''), t))); if (!items.length) u.append(el('li', null, 'None')); };
+  const u = $('matched'); u.replaceChildren();
+  r.matched.forEach(t => {
+    const li = el('li', 'chip', t);
+    const via = (r.evidence[t] || []).filter(e => e.toLowerCase() !== t.toLowerCase());
+    if (via.length) { li.append(el('span', 'via', ' ← ' + via.slice(0, 3).join(', '))); li.title = 'Shown in your CV by: ' + via.join(', '); }
+    u.append(li);
+  });
+  if (!r.matched.length) u.append(el('li', null, 'None'));
+  fill('missing', r.missing, 'miss');
+  const mv = $('moves'); mv.replaceChildren();
+  (r.moves.length ? r.moves : ['Your CV already put the most relevant parts first, so nothing needed to move.']).forEach(m => mv.append(el('li', null, m)));
+  renderStrongest(r);
+  renderCV(r.sections);
+  $('result').scrollIntoView({block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+}
+
+// ---------- actions ----------
+async function run(mode) {
+  if (!fileIn.files[0]) { say('Choose your CV file first.', true); return; }
+  if (!$('url').value.trim() && $('text').value.trim().length < 200) { say('Add a link to the position, or paste the job description (at least a few lines).', true); return; }
+  const fd = new FormData();
+  fd.append('cv', fileIn.files[0]); fd.append('job_url', $('url').value.trim()); fd.append('job_text', $('text').value);
+  fd.append('keep_order', $('keep').checked ? '1' : '0'); fd.append('mode', mode);
+  const btn = $(mode === 'reword' ? 'go-ai' : 'go'), label = btn.textContent, both = [$('go'), $('go-ai')];
+  both.forEach(b => b.disabled = true); btn.replaceChildren(el('span', 'spin'), 'Working…');
+  say(mode === 'reword' ? 'Rearranging, then asking the local model to reword… this can take a few minutes.' : 'Reading your CV and the position…');
+  try {
+    const res = await fetch('/api/cv/tailor', {method: 'POST', body: fd});
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Something went wrong (' + res.status + ').');
+    say(''); renderResult(data);
+  } catch (e) { say(e.message, true); }
+  finally { both.forEach(b => b.disabled = false); btn.textContent = label; }
+}
+$('form').addEventListener('submit', ev => { ev.preventDefault(); run('local'); });
+$('go-ai').addEventListener('click', () => run('reword'));
+
+$('dl').addEventListener('click', async () => {
+  if (!current) return;
+  const res = await fetch('/api/cv/docx', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({sections: current.sections})});
+  if (!res.ok) { say('Could not create the file.', true); return; }
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement('a'), {href: url, download: 'cv-tailored.docx'});
+  document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+});
+$('copy').addEventListener('click', async () => {
+  if (!current) return;
+  try { await navigator.clipboard.writeText(asText(current.sections)); $('copy').textContent = 'Copied'; }
+  catch { $('copy').textContent = 'Copy failed'; }
+  setTimeout(() => { $('copy').textContent = 'Copy as text'; }, 1800);
+});
+</script>
+</body>
+</html>

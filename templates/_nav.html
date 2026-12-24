@@ -1,0 +1,24 @@
+<style>
+  /* Top menu bar shared by every page (uses the page's design tokens). */
+  .topnav { flex: none; display: flex; align-items: flex-end; gap: 4px; padding: 0 16px; background: var(--surface); border-bottom: 1px solid var(--border); }
+  .topnav a {
+    display: inline-flex; align-items: center; gap: 8px; min-height: var(--touch); padding: 0 16px;
+    font: 600 14px var(--font); color: var(--muted); text-decoration: none;
+    border-bottom: 3px solid transparent; margin-bottom: -1px; transition: color .15s, border-color .15s;
+  }
+  .topnav a:hover { color: var(--primary); }
+  .topnav a[aria-current="page"] { color: var(--primary); border-bottom-color: var(--primary); }
+  .topnav a:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; border-radius: 6px; }
+  .topnav svg { flex: none; }
+  @media (max-width: 480px) { .topnav { padding: 0 8px; } .topnav a { padding: 0 12px; } }
+</style>
+<nav class="topnav" aria-label="Main">
+  <a href="{{ url_for('index') }}" {% if active == 'map' %}aria-current="page"{% endif %}>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>
+    Company map
+  </a>
+  <a href="{{ url_for('cv_page') }}" {% if active == 'cv' %}aria-current="page"{% endif %}>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>
+    CV tailor
+  </a>
+</nav>
