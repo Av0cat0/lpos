@@ -7,5 +7,9 @@ if "%PY%"=="" set "PY=python"
 echo [%date% %time%] update started>> data\update.log
 "%PY%" build_data.py>> data\update.log 2>&1
 set "RC=%errorlevel%"
+rem Follow-up steps: their failures are logged but do not change the exit code above.
+rem  - bilingual names + cross-language duplicate leads; - companies closed per the registry / dead websites (needs 3 daily runs, 14+ days apart, to condemn a site)
+"%PY%" bilingual.py names>> data\update.log 2>&1
+"%PY%" detect_closed.py>> data\update.log 2>&1
 echo [%date% %time%] update finished, exit code %RC%>> data\update.log
 exit /b %RC%

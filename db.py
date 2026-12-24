@@ -19,7 +19,7 @@ SCHEMA = Path(__file__).parent / "schema.sql"
 # Tables with an updated_at column; a trigger keeps it current on every UPDATE.
 UPDATED_AT_TABLES = [
     "dim_source", "dim_category", "dim_size", "dim_city", "dim_company",
-    "dim_company_location", "dim_dead_company", "bridge_company_source", "geocode_cache",
+    "dim_company_location", "dim_dead_company", "dim_company_name", "dim_street_alias", "bridge_company_source", "geocode_cache",
     "fact_problematic_location",
 ]
 
@@ -118,6 +118,13 @@ def init_schema(con):
     con.executescript(SCHEMA.read_text(encoding="utf-8"))
     if not _has_col(con, "dim_company_location", "src_address_hash"):
         con.execute("ALTER TABLE dim_company_location ADD COLUMN src_address_hash TEXT")
+    for table, col in (("dim_company", "name_he"), ("dim_company", "name_en"), ("dim_city", "city_name_he"), ("dim_city", "city_name_en")):
+        if not _has_col(con, table, col):
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
+    if not _has_col(con, "dim_dead_company", "detector"):
+        con.execute("ALTER TABLE dim_dead_company ADD COLUMN detector TEXT")
+        con.execute("""UPDATE dim_dead_company SET detector = (SELECT source_name FROM dim_source s WHERE s.source_id = dim_dead_company.source_id)
+                       WHERE detector IS NULL AND source_id IS NOT NULL""")
     if con.execute("SELECT 1 FROM dim_company_location WHERE src_address_hash IS NULL LIMIT 1").fetchone():
         # first time (or after a rebuild): addresses as they are now count as "what the source wrote"
         con.execute("DROP TRIGGER IF EXISTS trg_dim_company_location_updated_at")  # a backfill isn't a real change

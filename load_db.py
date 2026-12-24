@@ -118,16 +118,28 @@ def apply_dead(con):
 
 
 def mark_dead(con, source_key, dead, reason):
-    """Record companies a source reports as dead: dead = [(company_key, name)]. Returns how many were new."""
+    """Record companies a data source reports as dead: dead = [(company_key, name)]. Returns how many were new."""
     s = SOURCES[source_key]
     sid = con.execute("SELECT source_id FROM dim_source WHERE source_name = ? AND city = ?", (s["source_name"], s["city"])).fetchone()[0]
     new = 0
     with con:
         for key, name in dead:
-            new += con.execute("""INSERT OR IGNORE INTO dim_dead_company (company_key, name, source_id, reason) VALUES (?, ?, ?, ?)""",
-                               (key, name, sid, reason)).rowcount
+            new += con.execute("""INSERT OR IGNORE INTO dim_dead_company (company_key, name, source_id, reason, detector) VALUES (?, ?, ?, ?, ?)""",
+                               (key, name, sid, reason, s["source_name"])).rowcount
         apply_dead(con)
     return new
+
+
+def record_dead(con, dead, detector):
+    """Record companies a detector found closed: dead = [(company_key, name, reason)]. Returns (newly recorded,
+    companies deactivated). Already-listed companies keep their first detector and reason."""
+    new = 0
+    with con:
+        for key, name, reason in dead:
+            new += con.execute("""INSERT OR IGNORE INTO dim_dead_company (company_key, name, source_id, reason, detector) VALUES (?, ?, NULL, ?, ?)""",
+                               (key, name, reason, detector)).rowcount
+        deactivated = apply_dead(con)
+    return new, deactivated
 
 
 def strip_mine(con, old, mine):

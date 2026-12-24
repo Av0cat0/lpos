@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS dim_size (
 CREATE TABLE IF NOT EXISTS dim_city (
     city_id     INTEGER PRIMARY KEY,
     city_name   TEXT NOT NULL UNIQUE,
+    city_name_he TEXT,                          -- the city in each language (filled by bilingual.py cities)
+    city_name_en TEXT,
     created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
@@ -54,6 +56,9 @@ CREATE TABLE IF NOT EXISTS dim_company (
     company_id        INTEGER PRIMARY KEY,
     company_key       TEXT NOT NULL UNIQUE,
     name              TEXT NOT NULL,
+    name_he           TEXT,                     -- the company's name in each language, in the same record. The display name
+    name_en           TEXT,                     -- fills its own language; the other comes from the registry's legal name.
+                                                -- All variants, with their match keys, live in dim_company_name.
     description       TEXT,
     category_id       INTEGER REFERENCES dim_category (category_id),
     size_id           INTEGER REFERENCES dim_size (size_id),
@@ -69,6 +74,47 @@ CREATE TABLE IF NOT EXISTS dim_company (
 );
 CREATE INDEX IF NOT EXISTS idx_company_name     ON dim_company (name);
 CREATE INDEX IF NOT EXISTS idx_company_category ON dim_company (category_id);
+
+-- Every known name of a company, per language, with three match keys (see names.py):
+--   name_key (same language, cleaned), core_key (also without 'Technologies/Labs/...'), skeleton_key (a consonant
+--   skeleton shared by a Hebrew name and its English spelling). The indexes on these keys are what makes
+--   cross-language duplicates findable: see v_possible_duplicates.
+CREATE TABLE IF NOT EXISTS dim_company_name (
+    name_id       INTEGER PRIMARY KEY,
+    company_id    INTEGER NOT NULL REFERENCES dim_company (company_id),
+    lang          TEXT NOT NULL CHECK (lang IN ('he', 'en')),
+    name          TEXT NOT NULL,
+    kind          TEXT NOT NULL CHECK (kind IN ('display', 'legal')),  -- display = as the data source names it; legal = registry name
+    name_key      TEXT NOT NULL,
+    core_key      TEXT NOT NULL,
+    skeleton_key  TEXT NOT NULL,
+    source        TEXT,
+    created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    UNIQUE (company_id, lang, kind)
+);
+CREATE INDEX IF NOT EXISTS idx_name_key      ON dim_company_name (lang, name_key);
+CREATE INDEX IF NOT EXISTS idx_name_core     ON dim_company_name (lang, core_key);
+CREATE INDEX IF NOT EXISTS idx_name_skeleton ON dim_company_name (skeleton_key);
+CREATE INDEX IF NOT EXISTS idx_name_company  ON dim_company_name (company_id);
+
+-- Hebrew <-> English street names (from OpenStreetMap), so an English street found on a website can be turned
+-- into the Hebrew one the geocoder knows, whatever the English spelling ('Lipsky'/'Lipski' -> ליפסקי).
+CREATE TABLE IF NOT EXISTS dim_street_alias (
+    street_alias_id  INTEGER PRIMARY KEY,
+    city_id          INTEGER REFERENCES dim_city (city_id),
+    name_he          TEXT NOT NULL,
+    name_en          TEXT,
+    key_he           TEXT NOT NULL,             -- names.street_key_he
+    skeleton_key     TEXT NOT NULL,             -- names.street_skeleton (same for the Hebrew name and its English spellings)
+    source           TEXT NOT NULL,
+    created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    UNIQUE (city_id, name_he)
+);
+CREATE INDEX IF NOT EXISTS idx_street_alias_city_skel ON dim_street_alias (city_id, skeleton_key);
+CREATE INDEX IF NOT EXISTS idx_street_alias_skel      ON dim_street_alias (skeleton_key);
+CREATE INDEX IF NOT EXISTS idx_street_alias_key       ON dim_street_alias (city_id, key_he);
 
 -- One row per company address. location_key is the id the app and status.json
 -- already use ('<company number>-<n>'), so existing statuses keep working.
@@ -111,12 +157,25 @@ CREATE TABLE IF NOT EXISTS dim_dead_company (
     dead_id      INTEGER PRIMARY KEY,
     company_key  TEXT NOT NULL UNIQUE,          -- same key as dim_company.company_key
     name         TEXT,
-    source_id    INTEGER REFERENCES dim_source (source_id),  -- who reported it dead
+    source_id    INTEGER REFERENCES dim_source (source_id),  -- data source that reported it dead (NULL for detectors)
     reason       TEXT,
+    detector     TEXT,                          -- who found it: a source name, 'registry' or 'website'
     detected_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
+
+-- History of website liveness checks (detect_closed.py). One bad check proves nothing - a site is only treated
+-- as dead after several consecutive failures on different days - so every check is kept.
+CREATE TABLE IF NOT EXISTS fact_site_check (
+    check_id    INTEGER PRIMARY KEY,
+    company_id  INTEGER NOT NULL REFERENCES dim_company (company_id),
+    host        TEXT NOT NULL,
+    outcome     TEXT NOT NULL,                  -- ok | dns_fail | conn_fail (dead signals) | http_error | timeout | ssl_error | conn_error | invalid_run
+    detail      TEXT,
+    checked_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_site_check_company ON fact_site_check (company_id, checked_at);
 
 ------------------------------------------------------------------ bridge
 
@@ -209,6 +268,18 @@ CREATE INDEX IF NOT EXISTS idx_unresolved_open ON fact_unresolved_item (reported
 
 ------------------------------------------------------------------ support
 
+-- Every address repaired by fix_addresses.py: what was found, where, and how it was verified.
+CREATE TABLE IF NOT EXISTS fact_address_fix (
+    fix_id       INTEGER PRIMARY KEY,
+    location_id  INTEGER NOT NULL REFERENCES dim_company_location (location_id),
+    method       TEXT NOT NULL,                 -- 'street_variant' | 'website'
+    found_text   TEXT,                          -- the address text that was geocoded
+    evidence_url TEXT,                          -- page the address was read from (website method)
+    lat          REAL NOT NULL,
+    lon          REAL NOT NULL,
+    created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
 -- Nominatim answers, so a name/address is never looked up twice (was geocode_cache.json).
 CREATE TABLE IF NOT EXISTS geocode_cache (
     cache_id    INTEGER PRIMARY KEY,
@@ -270,3 +341,44 @@ FROM dim_company_location l
 JOIN dim_company c ON c.company_id = l.company_id
 LEFT JOIN dim_city ci ON ci.city_id = l.city_id
 WHERE l.is_active = 1 AND c.is_active = 1 AND l.is_address_ok = 0;
+
+-- Pairs of active companies that may be the same company, found through any of their names in either language:
+-- same cleaned name, same name without generic words, or (across languages) the same sound. A match is a lead for
+-- a human - different companies can share a skeleton - so each pair carries the extra evidence that separates
+-- strong leads from noise: the same website and/or a location in the same city. `strength` ranks them.
+DROP VIEW IF EXISTS v_possible_duplicates;
+CREATE VIEW v_possible_duplicates AS
+SELECT x.company_a, ca.name AS name_a, ca.company_key AS key_a, x.company_b, cb.name AS name_b, cb.company_key AS key_b,
+       x.match_type, x.match_key,
+       (ca.website_url IS NOT NULL AND cb.website_url IS NOT NULL
+        AND rtrim(replace(replace(replace(lower(ca.website_url), 'https://', ''), 'http://', ''), 'www.', ''), '/') =
+            rtrim(replace(replace(replace(lower(cb.website_url), 'https://', ''), 'http://', ''), 'www.', ''), '/')) AS same_website,
+       EXISTS (SELECT 1 FROM dim_company_location la JOIN dim_company_location lb ON lb.city_id = la.city_id
+               WHERE la.company_id = x.company_a AND lb.company_id = x.company_b AND la.is_active = 1 AND lb.is_active = 1) AS shared_city,
+       CASE
+         WHEN ca.website_url IS NOT NULL AND cb.website_url IS NOT NULL
+              AND rtrim(replace(replace(replace(lower(ca.website_url), 'https://', ''), 'http://', ''), 'www.', ''), '/') =
+                  rtrim(replace(replace(replace(lower(cb.website_url), 'https://', ''), 'http://', ''), 'www.', ''), '/') THEN 'very likely'
+         WHEN x.match_type = 'same name' THEN 'likely'
+         WHEN EXISTS (SELECT 1 FROM dim_company_location la JOIN dim_company_location lb ON lb.city_id = la.city_id
+                      WHERE la.company_id = x.company_a AND lb.company_id = x.company_b AND la.is_active = 1 AND lb.is_active = 1) THEN 'possible'
+         ELSE 'weak'
+       END AS strength
+FROM (
+    SELECT a.company_id AS company_a, b.company_id AS company_b, 'same name' AS match_type, a.name_key AS match_key
+    FROM dim_company_name a JOIN dim_company_name b
+      ON a.lang = b.lang AND a.name_key = b.name_key AND a.company_id < b.company_id
+    WHERE a.name_key <> ''
+    UNION
+    SELECT a.company_id, b.company_id, 'same name without generic words', a.core_key
+    FROM dim_company_name a JOIN dim_company_name b
+      ON a.lang = b.lang AND a.core_key = b.core_key AND a.company_id < b.company_id
+    WHERE length(a.core_key) >= 3
+    UNION
+    SELECT MIN(a.company_id, b.company_id), MAX(a.company_id, b.company_id), 'same sound in Hebrew and English', a.skeleton_key
+    FROM dim_company_name a JOIN dim_company_name b
+      ON a.skeleton_key = b.skeleton_key AND a.lang <> b.lang AND a.company_id <> b.company_id
+    WHERE length(a.skeleton_key) >= 5
+) x
+JOIN dim_company ca ON ca.company_id = x.company_a AND ca.is_active = 1
+JOIN dim_company cb ON cb.company_id = x.company_b AND cb.is_active = 1;
