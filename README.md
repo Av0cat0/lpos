@@ -7,6 +7,7 @@ missing addresses, cities, websites and LinkedIn pages.
 - **Storage:** a single SQLite file (WAL mode), star-schema naming (`dim_*`, `fact_*`, `bridge_*`).
 - **Loaders:** idempotent ETL from several sources, with hand-edited and agent-fixed addresses protected from overwrite.
 - **Agents:** code first, a local LLM (Ollama) second, escalation last. No paid API.
+- **CV tailor:** upload a CV and a job link; the CV is reordered for the role and shown with how it matches.
 
 ## Contents
 
@@ -18,18 +19,19 @@ missing addresses, cities, websites and LinkedIn pages.
 6. [Data loading](#data-loading)
 7. [Web app and HTTP API](#web-app-and-http-api)
 8. [Address agents](#address-agents)
-9. [Operations](#operations)
-10. [Testing](#testing)
-11. [Known limitations](#known-limitations)
-12. [Data sources and licensing](#data-sources-and-licensing)
+9. [CV tailor](#cv-tailor)
+10. [Operations](#operations)
+11. [Testing](#testing)
+12. [Known limitations](#known-limitations)
+13. [Data sources and licensing](#data-sources-and-licensing)
 
 ## Requirements
 
 | Component | Notes |
 |---|---|
 | Python | 3.10 or later (developed on 3.13) |
-| Packages | `flask`, `requests`, `ddgs` (`pip install -r requirements.txt`) |
-| Ollama | Only for the LLM step of the agents. Default model `qwen3:14b`; `qwen3:8b` is faster |
+| Packages | `flask`, `requests`, `ddgs`, `python-docx`, `pypdf` (`pip install -r requirements.txt`) |
+| Ollama | Only for the LLM step of the agents and the CV tool's "reword with AI" button. Default model `qwen3:14b`; `qwen3:8b` is faster |
 | Network | Nominatim (geocoding), DuckDuckGo (agent search), source sites (loaders) |
 
 ## Quick start
@@ -43,6 +45,9 @@ python build_data.py
 # Start the app on http://127.0.0.1:5000
 python app.py
 ```
+
+If you were given a ready-made database, put it at `data/jobradar.db` (the file is git-ignored) and skip the build:
+`python app.py` is all you need.
 
 To import the JSON snapshot that ships with the repository instead of downloading:
 
@@ -69,7 +74,14 @@ load_db.py                  Row import logic shared by the loaders; one-off JSON
 fetch_pituchim.py           Downloads pituchim.com company cards to data/pituchim_raw.json
 load_pituchim.py            Loads those cards (Israeli companies only)
 load_guidestar.py           Loads a locally supplied data/guidestar_raw.json (Tel Aviv)
-templates/index.html        Single-page UI
+names.py                    Hebrew/English name and street normalisation (pure functions)
+bilingual.py                Names/streets/cities in both languages; flags cross-language duplicate leads
+detect_closed.py            Finds closed companies (registry status, dead websites) -> dim_dead_company
+fix_addresses.py            Repairs problematic Tel Aviv addresses (street spelling variants, company website)
+cv.py                       CV tailor: read CV + job posting, reorder, match, optional local-LLM rewording
+templates/index.html        Company map UI
+templates/cv.html           CV tailor UI
+templates/_nav.html         Top navigation shared by both pages
 run_update.bat              Wrapper for the daily refresh (appends to data/update.log)
 register_daily_update.ps1   Registers that wrapper as a Windows scheduled task
 agents/
@@ -86,7 +98,9 @@ agents/
   llm.py                    Ollama client
   store.py                  All SQL the agents use
   report.py                 Unresolved-items report (CSV + HTML)
-tests/test_agents.py        Offline unit tests
+tests/test_agents.py        Offline unit tests for the agents
+tests/test_cv.py            Offline unit tests for the CV tailor
+test_names.py               Regression tests for names.py (runs without a test framework)
 ```
 
 ## Architecture
@@ -168,6 +182,9 @@ network as is. Queries hit the database on every request, so agent fixes appear 
 | `/api/search` | GET | `location` (free text), `radius` (km, 0 < r <= 50) | `center` and `companies`, sorted by distance |
 | `/api/cities` | GET | | Cities with the highest source coverage |
 | `/api/status` | POST | JSON `{"id": "<location_key>", "status": "<status>"}` | The stored status and timestamp |
+| `/cv` | GET | | The CV tailor UI |
+| `/api/cv/tailor` | POST | multipart: `cv` (.docx/.pdf/.txt, max 5 MB), `job_url` or `job_text`, `keep_order` (`1`/`0`), `mode` (`reword` for the AI step) | Rearranged `sections`, `score`, `matched` / `missing` keywords, `evidence`, `strongest` lines, `moves` |
+| `/api/cv/docx` | POST | JSON `{"sections": [...]}` from the call above | The CV as a `.docx` download |
 
 Statuses: `new`, `checked`, `not_relevant`, `no_details`, `no_jobs`, `special`.
 
@@ -288,6 +305,32 @@ $env:OLLAMA_HOST="http://127.0.0.1:11435"; python -m agents.orchestrator --model
 Observed on a laptop with `qwen3:8b`: a 200-case run takes roughly 2.5 hours or more, and fixes in the order of
 20-30 addresses and 30-50 links. These figures depend heavily on hardware and search availability.
 
+## CV tailor
+
+Open `/cv`, upload a CV (.docx, .pdf or .txt, English or Hebrew) and give a link to a position or paste its text. The CV is
+reordered so what matches the role comes first, and the result shows how the CV matches the job. Nothing is stored, and
+the CV and the posting are never sent to an outside service (only the job link is fetched, public http(s) hosts only).
+
+What it does, all in `cv.py`:
+
+- **Reads the CV.** Handles PDF quirks (letter-spaced headings such as `E X P E R I E N C E`, hard-wrapped bullets), list
+  bullets in .docx, an untitled summary under the contact line, and splits roles on real date ranges.
+- **Reads the job.** Keywords come from the requirements part of the posting: the company name, the "about us" pitch, the
+  legal footer and generic words are dropped. A small synonym map lets a tool count as the requirement it implies
+  (Jenkins -> CI/CD, Kafka or RabbitMQ -> message queue, AWS or GCP -> cloud).
+- **Reorders.** Bullets inside each role, skills, and section order, by relevance. Roles keep their chronological order
+  unless "keep my jobs in their original order" is unticked. Education is left as written.
+- **Shows the match.** Highlights the words that satisfy a requirement (underlined when a tool stands in for it, with a
+  tooltip naming the requirement), marks lines that match several requirements, lists the evidence behind each covered
+  requirement and your strongest matching lines, and lists the requirements the CV does not mention.
+- **Optional AI rewording** ("Rearrange & reword with AI"). Runs on a local Ollama model (`OLLAMA_MODEL`, default
+  `qwen3:14b`; `OLLAMA_URL`, default `http://127.0.0.1:11434`). Each rewrite is checked and silently dropped unless it
+  keeps every number, tool, acronym and name, keeps most other words and the language, stays about the same length, and
+  newly brings in a job keyword. Every reworded line can be undone, and job terms the CV never used are flagged.
+
+Rearranging cannot add skills the CV lacks: requirements the CV does not mention are listed so you can add them only if
+they are true.
+
 ## Operations
 
 Back up before a large run (safe while the app is open):
@@ -320,10 +363,11 @@ search rate limit.
 ## Testing
 
 ```bash
-python -m unittest tests.test_agents
+python -m unittest discover -s tests -t .   # agents and CV tailor
+python test_names.py                          # name normalisation
 ```
 
-The tests are offline: temporary databases, mocked search and model calls.
+The tests are offline: temporary databases, mocked search and model calls. They do not need `data/jobradar.db`.
 
 ## Known limitations
 
