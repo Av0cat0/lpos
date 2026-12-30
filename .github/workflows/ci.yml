@@ -7,6 +7,8 @@ name: ci
 
 on:
   pull_request:
+    # `labeled` / `unlabeled`: the owner's label `eval-regression-accepted` must start a NEW run (a re-run would reuse the old labels)
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
 

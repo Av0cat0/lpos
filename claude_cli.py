@@ -11,6 +11,7 @@ project settings, and it runs in an empty temporary folder, so nothing of this p
 can only answer with text. WHAT YOU PASS IN IS SENT TO ANTHROPIC.
 """
 import json
+import math
 import os
 import re
 import shutil
@@ -53,9 +54,10 @@ def settings(model=None):
 def _number(v, kind):
     """Bookkeeping numbers from the CLI's JSON: a surprising value counts as 0, it must never break a call."""
     try:
-        return kind(v or 0)
+        n = kind(v or 0)
     except (TypeError, ValueError, OverflowError):  # OverflowError: the JSON parser accepts Infinity
         return kind(0)
+    return n if math.isfinite(n) and n >= 0 else kind(0)  # NaN, infinite and negative values would poison any total
 
 
 def ask(system, user, schema=None, model=None, timeout=None):

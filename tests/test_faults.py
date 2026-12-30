@@ -227,6 +227,7 @@ class ClaudeCliFaults(unittest.TestCase):
                     reply = self._ask(fault)
                     self.assertIsInstance(reply.tokens, int)
                     self.assertIsInstance(reply.cost, float)
+                    self.assertTrue(reply.tokens >= 0 and 0 <= reply.cost < float("inf"), "bookkeeping numbers stay finite and non-negative")
                 else:
                     with self.assertRaises(claude_cli.ClaudeUnavailable) as cm:
                         self._ask(fault)
