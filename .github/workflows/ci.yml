@@ -1,0 +1,88 @@
+# The four automatic checks every pull request must pass: tests, evals, lint, secrets. (The fifth, `review`, is set by
+# tools/review_pr.py on the owner's computer: see SDLC.md.)
+#
+# Safe for a PUBLIC repository: it runs on `pull_request` (never `pull_request_target`), with read-only access to the code and
+# no secrets at all, so code from a pull request can't read or write anything it shouldn't. Never add a self-hosted runner.
+name: ci
+
+on:
+  pull_request:
+    # `labeled` / `unlabeled`: the owner's label `eval-regression-accepted` must start a NEW run (a re-run would reuse the old labels)
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Tests (offline, no database needed; includes fault injection)
+        run: python -m pytest -q
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m ruff check .
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python tools/check_secrets.py
+
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Score the new code on the hand-checked answers
+        run: python evals/score.py --wrong | tee eval-head.txt && python evals/score.py --json > head.json
+      - name: Score main's code on the SAME answers and block a regression
+        if: github.event_name == 'pull_request'
+        env:
+          # through the environment, never pasted into the script text
+          BASE_REF: ${{ github.base_ref }}
+          # only people with write access to the repository can put a label on a pull request
+          ALLOW_SWAPS: ${{ contains(github.event.pull_request.labels.*.name, 'eval-regression-accepted') && '--allow-swaps' || '' }}
+        run: |
+          git worktree add ../base "origin/$BASE_REF"
+          python evals/score.py --code ../base --json > base.json
+          python evals/compare.py head.json base.json $ALLOW_SWAPS

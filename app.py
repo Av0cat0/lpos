@@ -1,7 +1,6 @@
 import math
 import re
 from datetime import datetime, timezone
-from pathlib import Path
 
 import requests
 from flask import Flask, Response, g, jsonify, render_template, request

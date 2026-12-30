@@ -11,6 +11,7 @@ project settings, and it runs in an empty temporary folder, so nothing of this p
 can only answer with text. WHAT YOU PASS IN IS SENT TO ANTHROPIC.
 """
 import json
+import math
 import os
 import re
 import shutil
@@ -50,6 +51,15 @@ def settings(model=None):
             int(os.environ.get("CLAUDE_TIMEOUT", DEFAULT_TIMEOUT)))
 
 
+def _number(v, kind):
+    """Bookkeeping numbers from the CLI's JSON: a surprising value counts as 0, it must never break a call."""
+    try:
+        n = kind(v or 0)
+    except (TypeError, ValueError, OverflowError):  # OverflowError: the JSON parser accepts Infinity
+        return kind(0)
+    return n if math.isfinite(n) and n >= 0 else kind(0)  # NaN, infinite and negative values would poison any total
+
+
 def ask(system, user, schema=None, model=None, timeout=None):
     """Send one prompt to Claude. Returns a Reply; raises ClaudeUnavailable (ClaudeTimeout for a slow call)."""
     binary, model, default_timeout = settings(model)
@@ -66,9 +76,9 @@ def ask(system, user, schema=None, model=None, timeout=None):
         with tempfile.TemporaryDirectory() as empty:
             r = subprocess.run(cmd, input=user, capture_output=True, text=True, encoding="utf-8", timeout=timeout, cwd=empty)
     except subprocess.TimeoutExpired:
-        raise ClaudeTimeout(f"Claude took longer than {timeout} seconds to answer. Try again, or set CLAUDE_TIMEOUT higher.")
+        raise ClaudeTimeout(f"Claude took longer than {timeout} seconds to answer. Try again, or set CLAUDE_TIMEOUT higher.") from None
     except OSError as e:
-        raise ClaudeUnavailable(f"Couldn't run the `claude` command: {e}")
+        raise ClaudeUnavailable(f"Couldn't run the `claude` command: {e}") from e
     try:
         out = json.loads(r.stdout)
     except ValueError:
@@ -78,7 +88,8 @@ def ask(system, user, schema=None, model=None, timeout=None):
         detail = " ".join(str(detail).split())[:200]
         hint = " Run `claude` in a terminal to sign in." if re.search(r"(?i)log(?:ged)?[ -]?in|sign(?:ed)?[ -]?in|auth|api key|credential|401", detail) else ""
         raise ClaudeUnavailable(f"Claude returned an error: {detail or 'exit code ' + str(r.returncode)}.{hint}")
-    u = out.get("usage") or {}
-    tokens = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
+    u = out.get("usage")
+    u = u if isinstance(u, dict) else {}
+    tokens = sum(_number(u.get(k), int) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"))
     data = out.get("structured_output")
-    return Reply(str(out.get("result") or ""), data if isinstance(data, dict) else None, tokens, float(out.get("total_cost_usd") or 0))
+    return Reply(str(out.get("result") or ""), data if isinstance(data, dict) else None, tokens, _number(out.get("total_cost_usd"), float))

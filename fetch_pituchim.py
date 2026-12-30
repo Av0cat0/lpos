@@ -12,7 +12,7 @@ OUT = Path(__file__).parent / "data" / "pituchim_raw.json"
 def parse(page_html):
     rows = []
     for a in re.findall(r"<article.*?</article>", page_html, flags=re.S):
-        g = lambda pat: (html.unescape(m.group(1)).strip() if (m := re.search(pat, a, re.S)) else "")
+        g = lambda pat, a=a: (html.unescape(m.group(1)).strip() if (m := re.search(pat, a, re.S)) else "")
         rows.append(dict(name=g(r"<h3>.*?>([^<]+)</a>"), website=g(r'<h3><a href="([^"]+)"'),
                          category=g(r'class="company-category">([^<]*)<'), location=g(r"</svg> <!-- -->([^<]+)</span>"),
                          description=g(r'class="company-description"><p[^>]*>([^<]*)<'), stage=g(r"<strong>([^<]*)</strong>")))

@@ -103,7 +103,7 @@ def find_address(pages, city, street=None):
                 return street, m.group(1)
             continue
         for sa, loc in _json_ld_addresses(html):
-            m = re.match(rf"^\s*(.+?)\s+(\d{{1,4}}[א-ת]?)\s*$", sa)
+            m = re.match(r"^\s*(.+?)\s+(\d{1,4}[א-ת]?)\s*$", sa)
             if m and (not loc or any(v in loc for v in cvars)) and (not loc or re.search(_HE, m.group(1))):
                 return _strip_street(m.group(1)), m.group(2)
         if not any(v in text for v in cvars):
