@@ -1,0 +1,61 @@
+kind,a,b,same
+company,Wix,וויקס,1
+company,Wix.com Ltd.,"וויקס בע""מ",1
+company,Vayyar,ואיאר,1
+company,Muzli,מוזלי,1
+company,Tagado,טאגדו,1
+company,Lumiweave,לומיוויב,1
+company,Momentum Labs,מומנטום לאבס,1
+company,Enquantum,אנקוונטום,1
+company,Eta-Bar,אטא-בר,1
+company,Cyber Advisory Excellence,סייבר אדבייזורי אקסלנס,1
+company,Blue Tree Technologies,בלו-טרי טכנולוגיות,1
+company,ReasonLabs,ריזון לאבס,1
+company,Hello Heart,הלו הארט,1
+company,Check Point,צ'ק פוינט,1
+company,Mobileye,מובילאיי,1
+company,Gett,"גט בע""מ",1
+company,Monday.com,מאנדיי,1
+company,Fiverr,פייברר,1
+company,SolarEdge,סולאראדג',1
+company,Payoneer,פיוניר,1
+company,Lemonade,למונייד,1
+company,Nice Systems,נייס,1
+company,CyberArk,סייברארק,1
+company,Riskified,ריסקיפייד,1
+company,Kaltura,קלטורה,1
+company,Wix,Monday,0
+company,Vayyar,Gett,0
+company,Muzli,Mobileye,0
+company,Check Point,Checkmarx,0
+company,Wix,Wiz,0
+company,Monday.com,Moovit,0
+company,Gett,Getty,0
+company,Fiverr,Payoneer,0
+company,Mobileye,Moovit,0
+company,CyberArk,Cybereason,0
+street,Lipsky,ליפסקי,1
+street,Lipski,ליפסקי,1
+street,Derech Namir,דרך נמיר,1
+street,Derekh Namir,דרך נמיר,1
+street,Harkavi,הרכבי,1
+street,Haercavi,הרכבי,1
+street,Yigal Alon St,יגאל אלון,1
+street,Yigal Alon,אלון יגאל,1
+street,Menachem Begin Road,מנחם בגין,1
+street,HaArbaa,הארבעה,1
+street,HaArba'a St,הארבעה,1
+street,Sderot Rothschild,שדרות רוטשילד,1
+street,Rothschild Blvd,שדרות רוטשילד,1
+street,Ibn Gabirol,אבן גבירול,1
+street,Jabotinsky,ז'בוטינסקי,1
+street,Ahad Ha'am,אחד העם,1
+street,Raoul Wallenberg,ראול ולנברג,1
+street,HaHashmonaim,החשמונאים,1
+street,Totzeret HaAretz,תוצרת הארץ,1
+street,Lipsky,Rothschild,0
+street,Harkavi,Namir,0
+street,Ibn Gabirol,Ben Yehuda,0
+street,Jabotinsky,Menachem Begin,0
+street,Allenby,Dizengoff,0
+street,Ibn Gabirol,דיזנגוף,0

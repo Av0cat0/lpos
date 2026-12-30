@@ -1,0 +1,26 @@
+cv_line,requirement,shows_it
+Maintained Jenkins pipelines and Docker images on AWS.,ci/cd,1
+Set up GitLab CI for the team's repositories.,ci/cd,1
+Built Kafka pipelines moving data between internal services.,message queue,1
+Consumed RabbitMQ queues to process orders.,message queue,1
+Ran the services on AWS and GCP.,cloud,1
+Deployed workloads to k8s clusters.,kubernetes,1
+Tuned PostgreSQL queries for the reporting database.,postgresql,1
+Wrote Golang services for ingestion.,golang,1
+Built REST API endpoints in Python.,python,1
+Developed in C# and Python.,c#,1
+Containerised the apps with Docker.,docker,1
+Used Terraform to manage infrastructure.,terraform,1
+Built microservices for the billing platform.,microservices,1
+Frontend work in JavaScript and React.,java,0
+Docker images for the build agents.,kubernetes,0
+Wrote reports in Excel.,sql,0
+Reactive programming workshop for the team.,react,0
+Led the migration away from Jenkins to nothing.,kubernetes,0
+Managed a team of five engineers.,golang,0
+Worked in Cincinnati for two years.,ci/cd,0
+Wrote scripts in C and C++ for embedded boards.,c#,0
+Presented the roadmap to the board.,message queue,0
+Optimised the checkout page load time.,cloud,0
+Used Git for version control.,github,0
+Familiar with AWS Lambda.,azure,0
