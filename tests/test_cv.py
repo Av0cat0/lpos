@@ -158,6 +158,72 @@ class RewriteGuardTests(unittest.TestCase):
         self.assertTrue(cv.accept_rewrite("ניהלתי צוות פיתוח", "ניהלתי צוות פיתוח backend", set(), ["backend"])[0])
 
 
+class RewordTests(unittest.TestCase):
+    def setUp(self):
+        self.r = cv.tailor(PDF_CV, JOB, "Backend Engineer | Wiz Careers")
+
+    def _ask_for(self, edits):
+        """A fake model: replaces the first line containing the key with the given text."""
+        def ask(payload):
+            lines = []
+            for key, text in edits.items():
+                for l in payload["cv_lines"]:
+                    if key in l["text"]:
+                        lines.append({"id": l["id"], "text": text})
+            return {"lines": lines, "summary": "I changed everything, trust me."}
+        return ask
+
+    def test_good_edit_is_applied_and_unsafe_ones_are_dropped_with_an_honest_note(self):
+        ask = self._ask_for({
+            "Built Kafka pipelines": "Built Kafka (message queue) pipelines moving data between internal services.",
+            "Python tools": "Wrote Python tools to find bottlenecks in large Linux clusters at Google.",  # ok words but adds nothing job-related
+            "Jenkins pipelines": "Maintained pipelines and Docker images on AWS.",  # drops Jenkins
+        })
+        out, note, n = cv.reword(self.r["sections"], JOB, "Backend Engineer | Wiz Careers", self.r["keywords"], ask=ask)
+        texts = [x["t"] for s in out for b in s["blocks"] for x in b]
+        self.assertEqual(n, 1)
+        self.assertTrue(any("Kafka (message queue)" in t for t in texts))
+        self.assertTrue(any("Jenkins pipelines" in t for t in texts))  # unsafe rewrite refused
+        self.assertIn("2 of Claude's 3", note)
+        self.assertNotIn("trust me", note)  # the model's own claims are never shown
+
+    def test_only_summary_experience_and_project_lines_are_sent(self):
+        sent = []
+        cv.reword(self.r["sections"], JOB, "t", self.r["keywords"], ask=lambda p: sent.append(p) or {"lines": [], "summary": ""})
+        text = "\n".join(l["text"] for p in sent for l in p["cv_lines"])
+        self.assertNotIn("me@example.com", text)       # contact details
+        self.assertNotIn("Technion", text)             # education
+        self.assertNotIn("Languages: Java", text)      # skills
+        self.assertIn("Kafka pipelines", text)
+
+
+class AskClaudeTests(unittest.TestCase):
+    def _reply(self, **kw):
+        from claude_cli import Reply
+        return Reply(**{"text": "", "data": None, "tokens": 0, "cost": 0, **kw})
+
+    def test_structured_answer_is_used_and_schema_is_requested(self):
+        from unittest import mock
+        reply = self._reply(data={"lines": [{"id": 0, "text": "y"}], "summary": ""})
+        with mock.patch.object(cv.claude_cli, "ask", return_value=reply) as ask:
+            self.assertEqual(cv._ask_claude({"cv_lines": []})["lines"][0]["text"], "y")
+        self.assertIs(ask.call_args.kwargs["schema"], cv.REWORD_SCHEMA)
+        self.assertEqual(ask.call_args.args[0], cv.REWORD_SYSTEM)
+
+    def test_falls_back_to_text_and_tolerates_garbage(self):
+        from unittest import mock
+        with mock.patch.object(cv.claude_cli, "ask", return_value=self._reply(text='{"lines": [], "summary": "s"}')):
+            self.assertEqual(cv._ask_claude({})["summary"], "s")
+        with mock.patch.object(cv.claude_cli, "ask", return_value=self._reply(text="no json here")):
+            self.assertEqual(cv._ask_claude({}), {"lines": [], "summary": ""})
+
+    def test_claude_problems_become_a_message_for_the_page(self):
+        from unittest import mock
+        with mock.patch.object(cv.claude_cli, "ask", side_effect=cv.claude_cli.ClaudeUnavailable("not signed in")):
+            with self.assertRaisesRegex(cv.AIUnavailable, "not signed in"):
+                cv._ask_claude({})
+
+
 class DocxTests(unittest.TestCase):
     def test_docx_list_paragraphs_keep_their_bullets(self):
         import docx

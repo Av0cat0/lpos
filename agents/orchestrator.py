@@ -3,8 +3,8 @@
     python -m agents.orchestrator [--agent city|partial_address|city_only|links] [--limit N] [--seed N] [--dry-run] [--no-llm] [--model M]
 
 Pools every agent's open cases, draws a random sample of at most MAX_CASES (200) across all of them, and runs each
-case: code first; if code cannot, code searches the web and a local Ollama model reads the sources (agent
-instructions live in agents/definitions/*.md); otherwise the row goes to fact_problematic_location (location
+case: code first; if code cannot, code searches the web and Claude (the local `claude` CLI) reads the sources
+(agent instructions live in agents/definitions/*.md); otherwise the row goes to fact_problematic_location (location
 agents) and the unresolved list. Ends by writing the report of unresolved items to data/reports/.
 """
 import argparse
@@ -15,7 +15,7 @@ from agents import geo, report, store
 from agents.address_agents import CityOnlyAgent, PartialAddressAgent
 from agents.base import Ctx
 from agents.city_agent import CityAgent
-from agents.llm import LLM
+from agents.llm import LLM, ClaudeUnavailable as LLMUnavailable
 from agents.links_agent import LinksAgent
 from db import connect, load_cache, save_cache
 
@@ -54,7 +54,7 @@ def main():
     ap.add_argument("--city", help="only cases of companies located in this city, e.g. 'תל אביב-יפו'")
     ap.add_argument("--dry-run", action="store_true", help="print the sampled cases only; no agents run, no changes")
     ap.add_argument("--no-llm", action="store_true", help="code-only run")
-    ap.add_argument("--model", help="Ollama model (default: OLLAMA_MODEL or qwen3:14b)")
+    ap.add_argument("--model", help="Claude model alias or name, e.g. haiku, sonnet, opus (default: CLAUDE_MODEL or sonnet)")
     args = ap.parse_args()
 
     con = connect()
@@ -72,7 +72,7 @@ def main():
             llm = LLM(args.model)
             print(f"LLM: {msg}")
         else:
-            print(f"WARNING: {msg}. Code-only run; cases needing the LLM are left for a later run")
+            print(f"WARNING: {msg}\nCode-only run; cases needing the LLM are left for a later run")
     with con:
         run_id = con.execute("INSERT INTO fact_etl_run (run_type, started_at, run_status) VALUES ('address_agents', ?, 'running')",
                              (store.now(),)).lastrowid
@@ -93,6 +93,9 @@ def main():
             print(f"[{n}/{len(cases)}] {label} #{tid}: {res.status} {res.detail}", flush=True)
             if n % 25 == 0:
                 save_cache(con, cache)
+    except LLMUnavailable as e:  # Claude went away mid-run: stop here, what was done is kept, the rest is drawn again next time
+        status = "failed"
+        print(f"\nSTOPPED: {e}", flush=True)
     except BaseException:
         status = "failed"
         raise
@@ -102,7 +105,7 @@ def main():
         links = sum(v for k, v in ctx.stats.items() if k.startswith("links") and k.endswith(":fixed"))
         note = f"{len(cases)} cases; " + ", ".join(f"{k}={v}" for k, v in sorted(ctx.stats.items()))
         if llm:
-            note += f"; llm calls={llm.calls} tokens={llm.tokens}"
+            note += f"; llm calls={llm.calls} tokens={llm.tokens} api_list_price=${llm.cost:.2f}"
         with con:
             con.execute("""UPDATE fact_etl_run SET finished_at = ?, run_status = ?, locations_updated = ?, companies_updated = ?, note = ?
                            WHERE run_id = ?""", (store.now(), status, fixed, links, note[:1000], run_id))

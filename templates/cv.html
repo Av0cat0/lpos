@@ -125,7 +125,7 @@
 <div class="wrap">
   <section aria-labelledby="h-form">
     <h1 id="h-form">CV tailor</h1>
-    <p class="lead">Upload your CV and point to a position. Your CV is reordered so what matches the role comes first. The plain button only reorders. The AI button also rewords your lines (nothing is invented) using the local Ollama model on this computer. Nothing is sent to the internet.</p>
+    <p class="lead">Upload your CV and point to a position. Your CV is reordered so what matches the role comes first. The plain button only reorders, entirely on this computer: nothing is sent anywhere. The AI button also rewords your lines (nothing is invented) using Claude, through the <code>claude</code> command on this computer.</p>
     <form class="card" id="form" novalidate>
       <div class="field">
         <span class="lbl" id="cv-lbl">Your CV</span>
@@ -149,7 +149,7 @@
       <label class="check"><input type="checkbox" id="keep" checked><span>Keep my jobs in their original order<small>Only the bullets inside each job are reordered. Untick to also rank roles and projects by relevance.</small></span></label>
       <button class="btn block" id="go" type="submit">Rearrange my CV</button>
       <button class="btn ghost block" id="go-ai" type="button" style="margin-top:10px">Rearrange &amp; reword with AI</button>
-      <p class="hint ai-note">The AI option also rewords your summary and bullets to use the job's language, without adding anything you didn't write. It runs on your local Ollama model (qwen3:14b), so it needs Ollama running and takes a few minutes.</p>
+      <p class="hint ai-note">The AI option also rewords your summary and bullets to use the job's language, without adding anything you didn't write. It uses your local Claude Code, so it must be installed and signed in. <strong>Your summary, experience and project lines and the job text are sent to Anthropic</strong>; your contact details, education and skills are not. It takes under a minute.</p>
       <div id="msg" role="status" aria-live="polite"></div>
     </form>
   </section>
@@ -280,7 +280,7 @@ function updateAiLine() {
   } else if (r.ai_summary !== undefined) {
     n.hidden = false; n.className = 'notice';
     const k = r.reworded || 0;
-    n.append(el('strong', null, k ? k + ' line' + (k === 1 ? '' : 's') + ' reworded. ' : 'No lines needed rewording. '));
+    n.append(el('strong', null, k ? k + ' line' + (k === 1 ? '' : 's') + ' reworded. ' : 'No lines reworded. '));
     n.append(document.createTextNode((r.ai_summary || '') + (k ? ' Lines marked in the CV below can be undone one by one. Check any amber term: it comes from the job posting, not your CV.' : '')));
   }
 }
@@ -328,7 +328,7 @@ async function run(mode) {
   fd.append('keep_order', $('keep').checked ? '1' : '0'); fd.append('mode', mode);
   const btn = $(mode === 'reword' ? 'go-ai' : 'go'), label = btn.textContent, both = [$('go'), $('go-ai')];
   both.forEach(b => b.disabled = true); btn.replaceChildren(el('span', 'spin'), 'Working…');
-  say(mode === 'reword' ? 'Rearranging, then asking the local model to reword… this can take a few minutes.' : 'Reading your CV and the position…');
+  say(mode === 'reword' ? 'Rearranging, then asking Claude to reword… this can take up to a minute.' : 'Reading your CV and the position…');
   try {
     const res = await fetch('/api/cv/tailor', {method: 'POST', body: fd});
     const data = await res.json().catch(() => ({}));

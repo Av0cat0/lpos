@@ -83,16 +83,39 @@ class Tests(unittest.TestCase):
         self.assertTrue(search.grounded_url(ev, "https://www.acme.io"))
         self.assertFalse(search.grounded_url(ev, "https://other.io"))
 
-    def test_llm_ask_and_available(self):
-        reply = mock.Mock(**{"json.return_value": {"message": {"content": '{"found": false}'}, "prompt_eval_count": 5, "eval_count": 3}})
-        with mock.patch("agents.llm.requests.post", return_value=reply) as post:
-            ans, tokens = llm.LLM("m").ask("sys", "user")
+    def test_llm_ask_parses_json_and_counts_tokens_and_cost(self):
+        reply = llm.claude_cli.Reply('Sure: {"found": false}', None, 8, 0.02)
+        with mock.patch("agents.llm.claude_cli.ask", return_value=reply) as ask:
+            m = llm.LLM("haiku")
+            ans, tokens = m.ask("sys", "user")
         self.assertEqual((ans, tokens), ({"found": False}, 8))
-        self.assertEqual(post.call_args.kwargs["json"]["model"], "m")
-        tags = mock.Mock(**{"json.return_value": {"models": [{"name": "m:latest"}]}})
-        with mock.patch("agents.llm.requests.get", return_value=tags):
-            self.assertTrue(llm.LLM.available("m")[0])
-            self.assertFalse(llm.LLM.available("other")[0])
+        self.assertEqual((m.calls, m.tokens, m.cost), (1, 8, 0.02))
+        self.assertEqual(ask.call_args.kwargs["model"], "haiku")
+
+    def test_llm_slow_call_is_not_found_but_dead_claude_raises(self):
+        m = llm.LLM("haiku")
+        with mock.patch("agents.llm.claude_cli.ask", side_effect=llm.ClaudeTimeout("slow")):
+            self.assertEqual(m.ask("s", "u"), (None, 0))
+        with mock.patch("agents.llm.claude_cli.ask", side_effect=llm.ClaudeUnavailable("not signed in")):
+            with self.assertRaises(llm.ClaudeUnavailable):
+                m.ask("s", "u")
+
+    def test_llm_available_reports_the_reason_when_not(self):
+        with mock.patch("agents.llm.claude_cli.ask", return_value=llm.claude_cli.Reply('{"ok": true}', None, 5, 0)):
+            self.assertTrue(llm.LLM.available("haiku")[0])
+        with mock.patch("agents.llm.claude_cli.ask", side_effect=llm.ClaudeUnavailable("Claude returned an error: Not logged in.")):
+            ok, msg = llm.LLM.available("haiku")
+        self.assertFalse(ok)
+        self.assertIn("Not logged in", msg)
+
+    def test_a_dead_claude_stops_the_run_and_records_no_failure(self):
+        class A(BaseAgent):
+            name = "city_only"
+            def try_llm(self, ctx, row): raise llm.ClaudeUnavailable("quota reached")
+            def load(self, con, tid): return {"company_id": 1, "location_id": 2}
+        ctx = Ctx(mock.Mock(), 0, object(), {})
+        with self.assertRaises(llm.ClaudeUnavailable):
+            A().run_case(ctx, 2)
 
     def test_research_uses_search_then_model(self):
         class A(BaseAgent):

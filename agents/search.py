@@ -1,4 +1,4 @@
-"""Web search done in code (Ollama has no search tool): DuckDuckGo results + page text become the numbered
+"""Web search done in code (the model gets no tools, so it can only read what is given): DuckDuckGo results + page text become the numbered
 sources the model reads. Also the code-side checks that an answer is really supported by those sources."""
 import re
 from urllib.parse import unquote
@@ -75,7 +75,7 @@ class Evidence:
 
 
 def gather(queries, per_query=4, max_pages=2, page_chars=1200, own_host=None):
-    """Small on purpose: on a CPU-only Ollama the prompt size is the cost (Hebrew is token-hungry)."""
+    """Small on purpose: the prompt size is the cost, in time and money (Hebrew is token-hungry)."""
     """Search each query, then fetch the text of the first few non-social result pages."""
     seen, sources = set(), []
     for q in queries:

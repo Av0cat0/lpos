@@ -1,10 +1,11 @@
 """CV tailoring: read a CV (docx / pdf / txt), read a job posting (URL or pasted text), and reorder the CV so
 the parts most relevant to the job come first.
 
-Everything runs locally: the CV and the job text are never sent to an external service. Rearranging only
-reorders what is already in the CV. The optional rewording step uses a local Ollama model (default qwen3:14b)
-and is fenced in so it cannot add facts: it can't introduce numbers, can't change a line's language, can't
-balloon a line, and only touches summary/experience/project lines. It also reports which of the job's
+Reading, matching and rearranging run locally: nothing leaves this machine. The optional rewording step calls
+the local `claude` CLI (Claude Code, `claude -p`), which sends the CV's summary/experience/project lines and the job
+posting to Anthropic; contact details, education and skills are never sent. The rewording is fenced in so it cannot
+add facts: it can't introduce numbers, drop tools/acronyms/names, change a line's language, balloon a line or make
+cosmetic edits, and only touches summary/experience/project lines. The tool also reports which of the job's
 keywords the CV covers or lacks.
 """
 import io
@@ -537,15 +538,13 @@ def to_docx(sections):
     return buf.getvalue()
 
 
-# ------------------------------------------------------------------ AI rewording (local Ollama)
+# ------------------------------------------------------------------ AI rewording (local `claude` CLI)
 
-import os
+import claude_cli
 
-OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
-OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3:14b")
 REWORD_KINDS = {"summary", "experience", "projects"}
-MAX_JOB_CHARS = 6_000   # a local model has a small context window: keep the prompt compact
-BATCH = 20              # CV lines per request; small batches keep a 14B model accurate
+MAX_JOB_CHARS = 12_000
+BATCH = 40              # CV lines per request
 MAX_LINES = 120
 
 REWORD_SYSTEM = """You are an expert CV editor. You reword lines of a candidate's CV so they fit a specific job posting better, \
@@ -559,7 +558,9 @@ and keep every acronym exactly as written (RT, DE, DWH...): never expand, replac
 - Never remove or replace a tool, technology, number or name. You may add the posting's term next to it when it names the same \
 thing (Kafka or RabbitMQ is a message queue; Jenkins pipelines are CI/CD; AWS or GCP is cloud; services under heavy load are \
 backend / distributed-systems work). Only do this when it is literally true.
-- A line with "can_mention" terms already covers them through a tool it names: work those terms in naturally next to that tool.
+- A line with "can_mention" terms already covers them through a tool it names. Work a term in ONLY if the line still reads like \
+something a person would write on a CV ("Kafka-based message-queue pipelines" is good). Never bolt a keyword on in brackets or \
+as a list ("DWH (databases)", "Profiler (databases)" are keyword stuffing): when it would sound forced, leave the line out.
 - Find every line whose work overlaps the posting's requirements and rewrite it so that overlap is obvious: use the posting's own \
 wording where it names the same thing, lead with the most relevant action or result, tighten the wording, use strong active verbs. \
 Keep the candidate's voice and the original language (Hebrew stays Hebrew).
@@ -637,44 +638,29 @@ def accept_rewrite(orig, new, cv_words, job_terms):
     return True, fresh
 
 
-def _ask_ollama(payload):
-    """One chat request to the local Ollama server; returns the parsed JSON answer."""
+def _ask_claude(payload):
+    """One request to Claude (the local `claude` CLI, see claude_cli.py); returns the parsed JSON answer."""
+    prompt = "Reword the CV lines for this job. Return only the lines you changed.\n\n" + json.dumps(payload, ensure_ascii=False)
     try:
-        r = requests.post(
-            f"{OLLAMA_URL}/api/chat",
-            json={
-                "model": OLLAMA_MODEL,
-                "stream": False,
-                "think": False,  # qwen3 would otherwise spend minutes "thinking" before answering
-                "format": REWORD_SCHEMA,
-                "options": {"temperature": 0.2, "num_ctx": 12288},
-                "messages": [
-                    {"role": "system", "content": REWORD_SYSTEM},
-                    {"role": "user", "content": "Reword the CV lines for this job. Return only the lines you changed.\n\n" + json.dumps(payload, ensure_ascii=False)},
-                ],
-            },
-            timeout=900,
-        )
-    except requests.ConnectionError:
-        raise AIUnavailable(f"Ollama isn't running at {OLLAMA_URL}. Start it (open the Ollama app or run `ollama serve`) and try again.")
-    except requests.Timeout:
-        raise AIUnavailable("The local model took too long to answer. Try a shorter CV or a smaller model (set OLLAMA_MODEL=qwen3:8b).")
-    if r.status_code == 404:
-        raise AIUnavailable(f"The model {OLLAMA_MODEL} isn't installed. Run `ollama pull {OLLAMA_MODEL}` and try again.")
-    if not r.ok:
-        raise AIUnavailable(f"Ollama returned an error ({r.status_code}): {r.text[:150]}")
-    try:
-        return json.loads(r.json()["message"]["content"])
-    except (ValueError, KeyError):
-        return {"lines": [], "summary": ""}  # the model produced unusable output for this batch: change nothing
+        reply = claude_cli.ask(REWORD_SYSTEM, prompt, schema=REWORD_SCHEMA)
+    except claude_cli.ClaudeUnavailable as e:
+        raise AIUnavailable(str(e))
+    data = reply.data
+    if data is None:
+        try:
+            data = json.loads(reply.text)
+        except ValueError:
+            data = None
+    return data if isinstance(data, dict) else {"lines": [], "summary": ""}  # unusable: change nothing for this batch
 
 
 def reword(sections, job_text, job_title, keywords, ask=None):
-    """Reword eligible CV lines for the job with a local model. Returns (new_sections, summary, changed_count).
-    Header, education, skills, job titles and dates are never sent. `ask` lets tests replace the model call."""
+    """Reword eligible CV lines for the job with Claude. Returns (new_sections, summary, changed_count).
+    Only summary / experience / project lines are sent (with their role heading as context); the header and contact
+    details, education and skills never are. `ask` lets tests replace the model call."""
     import copy
 
-    ask = ask or _ask_ollama
+    ask = ask or _ask_claude
     lines, cv_text = [], []
     for s in sections:
         for b in s["blocks"]:
@@ -703,18 +689,17 @@ def reword(sections, job_text, job_title, keywords, ask=None):
 
     cv_words = _words("\n".join(cv_text))
     job_terms = list(keywords)
-    changed, notes = 0, []
+    changed, suggested = 0, 0
     for i in range(0, len(lines), BATCH):
         batch = lines[i:i + BATCH]
         data = ask({"job_title": job_title, "job_posting": job_text[:MAX_JOB_CHARS],
                     "keywords_from_posting": job_terms[:25], "cv_lines": batch})
-        if data.get("summary"):
-            notes.append(data["summary"].strip())
         valid = {l["id"]: l for l in batch}
         for item in data.get("lines", []):
             lid = item.get("id")
             if lid not in valid:
                 continue
+            suggested += 1
             ok, fresh = accept_rewrite(valid[lid]["text"], item.get("text", ""), cv_words, job_terms)
             if not ok:
                 continue
@@ -724,4 +709,11 @@ def reword(sections, job_text, job_title, keywords, ask=None):
             x["t"] = (marker.group(0) if marker else "") + item["text"].strip()
             x["new_terms"] = fresh
             changed += 1
-    return out, (notes[0] if notes else ""), changed
+    if not suggested:
+        note = "Claude found no line worth rewording for this posting."
+    elif changed == suggested:
+        note = f"All {suggested} of Claude's suggested edits passed the safety checks."
+    else:
+        note = (f"{suggested - changed} of Claude's {suggested} suggested edits were dropped by the safety checks "
+                "(a tool, acronym, name or number would have been lost or changed, or the edit was only cosmetic).")
+    return out, note, changed

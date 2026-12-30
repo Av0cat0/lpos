@@ -193,7 +193,7 @@ def cv_tailor():
     result["job_title"] = title
     result["reworded"] = 0
     if request.form.get("mode") == "reword":
-        # Opt-in: rewording runs on the local Ollama model; nothing leaves this machine.
+        # Opt-in: rewording calls the local `claude` CLI, which sends the summary/experience/project lines and the job to Anthropic.
         try:
             result["sections"], result["ai_summary"], result["reworded"] = cv.reword(result["sections"], job_text, title, result["keywords"])
             result["score_before"] = result["score"]
