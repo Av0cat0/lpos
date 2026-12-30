@@ -22,8 +22,9 @@ missing addresses, cities, websites and LinkedIn pages.
 9. [CV tailor](#cv-tailor)
 10. [Operations](#operations)
 11. [Testing](#testing)
-12. [Known limitations](#known-limitations)
-13. [Data sources and licensing](#data-sources-and-licensing)
+12. [AI harness and toolkit](#ai-harness-and-toolkit)
+13. [Known limitations](#known-limitations)
+14. [Data sources and licensing](#data-sources-and-licensing)
 
 ## Requirements
 
@@ -99,9 +100,13 @@ agents/
   llm.py                    The agents' model: Claude through claude_cli.py
   store.py                  All SQL the agents use
   report.py                 Unresolved-items report (CSV + HTML)
-tests/test_agents.py        Offline unit tests for the agents
-tests/test_cv.py            Offline unit tests for the CV tailor
+tests/                      Offline tests: agents, CV tailor, claude_cli, evals gate, review tool, secrets scan, fault injection
 test_names.py               Regression tests for names.py (runs without a test framework)
+evals/                      Hand-checked answer sets (names.csv, cv_match.csv), score.py and the pull request gate compare.py
+tools/                      review_pr.py (agent review of a pull request), check_secrets.py
+.github/                    CI workflow (tests, evals, lint, secrets), pull request and issue templates
+SDLC.md / CLAUDE.md         How changes are made / rules and traps for daily work
+requirements.txt            Pinned runtime packages (requirements-dev.txt adds pytest and ruff; ruff.toml is the lint config)
 ```
 
 ## Architecture
@@ -377,11 +382,32 @@ search rate limit.
 ## Testing
 
 ```bash
-python -m unittest discover -s tests -t .   # agents and CV tailor
-python test_names.py                          # name normalisation
+pip install -r requirements-dev.txt                 # pinned versions; use a virtual environment
+python -m pytest -q                                 # everything: agents, CV tailor, evals gate, review tool, fault injection, names
+python -m ruff check .                              # correctness lint (ruff.toml)
+python evals/score.py --wrong                       # accuracy on the hand-checked sets
 ```
 
-The tests are offline: temporary databases, mocked search and model calls. They do not need `data/jobradar.db`.
+The tests are offline: temporary databases, mocked search, model and CLI calls. They do not need `data/jobradar.db`, the network or
+a signed-in `claude`. `python test_names.py` also works without pytest.
+
+## AI harness and toolkit
+
+How agents are used on this project is described in [`SDLC.md`](SDLC.md) (the process) and [`CLAUDE.md`](CLAUDE.md) (rules and traps).
+What exists:
+
+| Piece | What it does | Runs |
+|---|---|---|
+| `claude_cli.py` | The one sandboxed way to call the local `claude` CLI: no tools, settings, session or project folder | In the app, the agents, the review |
+| CI `tests`, `lint`, `secrets`, `evals` | `pytest` (incl. fault injection), `ruff` (correctness), `tools/check_secrets.py`, and the eval gate against `main` | GitHub, on every pull request and push to `main` |
+| `evals/names.csv`, `evals/cv_match.csv` | 60 name pairs and 25 CV-line/requirement cases with the right answers; `score.py` measures the matchers, `compare.py` blocks a pull request that gets fewer right than `main` | CI and by hand |
+| `tests/test_faults.py` | Every outside source (geocoder, page fetches, web search, the job link, the `claude` CLI) failing in about a dozen ways | pytest |
+| `tools/review_pr.py` | A fresh Claude session reviews a pull request's diff, comments on it and sets the `review` check | The owner's computer: `python tools/review_pr.py <number>` |
+| `.github/` templates | The pull request description (spec, how it was checked, what was not) and the task issue | GitHub |
+| `.claude/skills/ui-ux-pro-max` | A UI design skill for Claude Code (git-ignored, local only) | Claude Code |
+
+Nothing in CI uses a secret, an API key or Claude: the workflow has read-only access and runs on `pull_request`, so a stranger's pull
+request cannot reach anything. Agent review and every Claude call go through the owner's own `claude` login, on their computer.
 
 ## Known limitations
 
