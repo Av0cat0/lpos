@@ -12,7 +12,6 @@ no address, so they are stored as problematic addresses (nothing is guessed from
 import hashlib
 import io
 import json
-import re
 import sys
 import time
 import zipfile
@@ -56,7 +55,13 @@ def geocode(query):
     )
     r.raise_for_status()
     data = r.json()
-    return (float(data[0]["lat"]), float(data[0]["lon"])) if data else None
+    try:
+        if not isinstance(data, list):
+            raise TypeError(f"expected a list, got {type(data).__name__}")
+        return (float(data[0]["lat"]), float(data[0]["lon"])) if data else None
+    except (KeyError, IndexError, TypeError, ValueError) as e:
+        # A malformed answer is an error, not an honest "no such place": resolve() must not cache it as a miss.
+        raise requests.RequestException(f"unexpected Nominatim answer: {e}") from e
 
 
 def resolve(cache, query):

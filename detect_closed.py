@@ -23,7 +23,6 @@ Two detectors:
     python detect_closed.py --dry-run       # show what would be recorded, change nothing
 Options: --limit N (websites only: check at most N hosts), --min-days D (default 14), --min-checks K (default 3)
 """
-import json
 import re
 import socket
 import sys

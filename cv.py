@@ -210,6 +210,9 @@ def company_words(title):
     return words - {"jobs", "careers", "career", "job", "hiring"} - TECH
 
 
+SYNONYMS_BY_TERM = {canon(k): v for k, v in SYNONYMS.items()}  # terms are looked up in their singular-ish form
+
+
 def job_keywords(text, title="", top=40):
     """{term: weight} - the job's meaningful words/phrases, weighted by frequency, tech-ness and presence in the title."""
     text = clean_job_text(text)
@@ -247,7 +250,7 @@ def job_keywords(text, title="", top=40):
 def term_regex(term, literal=False):
     """Regex for a job term; unless `literal`, also matches the tools that imply it (Jenkins -> CI/CD)."""
     base = canon(term.lower())
-    alts = [re.escape(a) + r"(?:e?s)?" for a in [base] + ([] if literal else SYNONYMS.get(base, []))]
+    alts = [re.escape(a) + r"(?:e?s)?" for a in [base] + ([] if literal else SYNONYMS_BY_TERM.get(base, []))]
     return re.compile(r"(?<![\w+#])(?:" + "|".join(alts) + r")(?![\w+#])", re.I)
 
 
@@ -411,7 +414,7 @@ def coverage(kw, sections):
     matched = [t for t in kw if t in evidence]
     total = sum(kw.values())
     # "strongest evidence" is judged on tools/skills, not on generic words like "engineering"
-    tech = {canon(t) for t in TECH} | set(SYNONYMS) | set(PHRASES)
+    tech = {canon(t) for t in TECH} | set(SYNONYMS_BY_TERM) | set(PHRASES)
     tw = lambda x: sum(kw[t] for t in {h["t"] for h in x["m"]} if canon(t) in tech)
     strongest = [x for x in sorted(lines, key=lambda x: -tw(x)) if tw(x) > 0][:5]
     return {
@@ -440,7 +443,7 @@ def tailor(cv_text, job_text, job_title="", keep_role_order=True):
             lines, changed = reorder_skills(s["raw"], regs)
             out["blocks"] = [[{"t": l, "k": "bullet" if BULLET.match(l) else "text"} for l in lines]]
             if changed:
-                moves.append(f"Skills: most relevant skills listed first")
+                moves.append("Skills: most relevant skills listed first")
         elif s["entries"] is not None:
             entries = s["entries"]
             ranked = list(range(len(entries)))
@@ -494,7 +497,6 @@ def to_text(sections):
 def to_docx(sections):
     import docx
     from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
     from docx.shared import Pt
 
     d = docx.Document()
@@ -644,7 +646,7 @@ def _ask_claude(payload):
     try:
         reply = claude_cli.ask(REWORD_SYSTEM, prompt, schema=REWORD_SCHEMA)
     except claude_cli.ClaudeUnavailable as e:
-        raise AIUnavailable(str(e))
+        raise AIUnavailable(str(e)) from e
     data = reply.data
     if data is None:
         try:

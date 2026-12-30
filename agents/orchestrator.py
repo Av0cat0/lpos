@@ -11,7 +11,7 @@ import argparse
 import random
 from collections import Counter
 
-from agents import geo, report, store
+from agents import report, store
 from agents.address_agents import CityOnlyAgent, PartialAddressAgent
 from agents.base import Ctx
 from agents.city_agent import CityAgent
