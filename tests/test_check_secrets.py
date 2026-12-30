@@ -21,7 +21,7 @@ class Scan(unittest.TestCase):
 
     def test_finds_tokens_keys_and_private_keys(self):
         found = self._scan({"a.py": f'TOKEN = "{FAKE_GH}"\n', "b.py": f"k = '{FAKE_ANTHROPIC}'\n", "c.txt": f"id {FAKE_AWS}\n",
-                            "d.pem.txt": "-----BEGIN " + "RSA PRIVATE KEY-----\n", "e.py": 'password = "hunter2hunter2hunter2"\n'})
+                            "d.pem.txt": "-----BEGIN " + "RSA PRIVATE KEY-----\n", "e.py": 'password = "hunter2hunter2hunter2"\n'})  # secret-scan: ignore (a fake, on purpose)
         self.assertEqual(sorted({f for f, _, _ in found}), ["a.py", "b.py", "c.txt", "d.pem.txt", "e.py"])
 
     def test_clean_code_passes(self):
