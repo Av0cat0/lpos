@@ -54,7 +54,7 @@ def _number(v, kind):
     """Bookkeeping numbers from the CLI's JSON: a surprising value counts as 0, it must never break a call."""
     try:
         return kind(v or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: the JSON parser accepts Infinity
         return kind(0)
 
 

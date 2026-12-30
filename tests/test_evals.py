@@ -70,6 +70,18 @@ class GateRules(unittest.TestCase):
         self.assertTrue(cmp.compare({"s": {"correct": 11, "total": 12, "wrong": []}}, base)[0])
         self.assertFalse(cmp.compare({"s": {"correct": 9, "total": 12, "wrong": []}}, base)[0])
 
+    def test_a_swap_is_blocked_even_when_the_total_is_the_same_or_higher(self):
+        base = {"s": {"correct": 10, "total": 12, "wrong": ["'a' vs 'b' -> said same, truth different", "'c' vs 'd' -> said same, truth different"]}}
+        swap = {"s": {"correct": 10, "total": 12, "wrong": ["'a' vs 'b' -> said same, truth different", "'e' vs 'f' -> said different, truth same"]}}
+        more = {"s": {"correct": 11, "total": 12, "wrong": ["'a' vs 'b' -> said same, truth different", "'g' vs 'h' -> said same, truth different"]}}
+        ok, lines = cmp.compare(swap, base)
+        self.assertFalse(ok)
+        self.assertIn("'e' vs 'f'", "\n".join(lines))
+        self.assertFalse(cmp.compare(more, base)[0])  # 11 > 10, but 'g' vs 'h' was right on main and is now wrong
+        self.assertTrue(cmp.compare(more, base, allow_swaps=True)[0])  # the owner accepted it (label): the total went up
+        self.assertFalse(cmp.compare({"s": {"correct": 9, "total": 12, "wrong": []}}, base, allow_swaps=True)[0])  # the total can never go down
+        self.assertTrue(cmp.compare({"s": {"correct": 11, "total": 12, "wrong": ["'a' vs 'b' -> said same, truth different"]}}, base)[0])
+
     def test_no_baseline_passes_but_unscorable_new_code_fails(self):
         head = {"s": {"correct": 5, "total": 6, "wrong": []}}
         self.assertTrue(cmp.compare(head, {})[0])
@@ -98,8 +110,11 @@ class GateRules(unittest.TestCase):
             (base / "names.py").write_text((base / "names.py").read_text(encoding="utf-8") + "\n\ndef skeleton_key(name):\n    return name.lower()\n", encoding="utf-8")
             worse = self._run_score(base)
             self.assertLess(worse["names"]["correct"], same["names"]["correct"])
-            self.assertTrue(cmp.compare(same, worse)[0])    # improving on main passes
-            self.assertFalse(cmp.compare(worse, same)[0])   # the other way round is blocked
+            self.assertFalse(cmp.compare(worse, same)[0])                  # a regression against main is blocked
+            self.assertTrue(cmp.compare(same, worse, allow_swaps=True)[0])  # a big improvement passes once the owner accepts the one case it broke
+            ok, lines = cmp.compare(same, worse)                           # ... and without that it is named, not silently blocked
+            self.assertFalse(ok)
+            self.assertIn("Gett", "\n".join(lines))
 
     def test_a_checkout_without_the_code_has_no_baseline_instead_of_crashing(self):
         import tempfile

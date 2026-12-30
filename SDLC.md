@@ -71,7 +71,10 @@ change can fix three cases and quietly break five.
 ## The two extra checks
 **Eval gate.** `evals/names.csv` holds pairs of names and whether they are the same company or street (`same` is 1 or 0);
 `evals/cv_match.csv` holds a CV line, a job requirement and whether the line shows it (`shows_it`). The `evals` check scores the new
-code and `main`'s code on the same answers (`evals/score.py --code`) and blocks the merge if fewer are right (`evals/compare.py`). The
+code and `main`'s code on the same answers (`evals/score.py --code`) and blocks the merge if fewer are right, **or** if a case `main`
+gets right is now wrong, even when the total is the same or higher (`evals/compare.py`: fixing two cases while breaking two others
+hides a regression). When a net improvement breaks one named case on purpose, the owner accepts it by putting the label
+`eval-regression-accepted` on the pull request (create it once: `gh label create eval-regression-accepted`); the total still can never go down. The
 sets favour hard cases on purpose, so their score is lower than what you see in the app. An agent must not change an answer to make its own
 change pass: a corrected answer is the owner's decision and goes in the pull request description.
 

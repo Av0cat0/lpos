@@ -207,10 +207,11 @@ CLI_FAULTS = {
     "is_error_usage_limit": _run_returning(json.dumps({"is_error": True, "result": "Claude usage limit reached"})),
     "usage_wrong_type": _run_returning(json.dumps({**GOOD_ANSWER, "usage": "lots"})),
     "tokens_not_numbers": _run_returning(json.dumps({**GOOD_ANSWER, "usage": {"input_tokens": "many"}, "total_cost_usd": "free"})),
+    "tokens_infinite": _run_returning('{"is_error": false, "result": "{}", "usage": {"input_tokens": Infinity}, "total_cost_usd": -Infinity}'),
     "structured_output_wrong_type": _run_returning(json.dumps({**GOOD_ANSWER, "structured_output": "text"})),
 }
 # Faults that are a "problem with Claude" (raise ClaudeUnavailable) versus answers we can still use (a Reply).
-CLI_USABLE = {"usage_wrong_type", "tokens_not_numbers", "structured_output_wrong_type"}
+CLI_USABLE = {"usage_wrong_type", "tokens_not_numbers", "tokens_infinite", "structured_output_wrong_type"}
 
 
 class ClaudeCliFaults(unittest.TestCase):

@@ -75,7 +75,12 @@ jobs:
         run: python evals/score.py --wrong | tee eval-head.txt && python evals/score.py --json > head.json
       - name: Score main's code on the SAME answers and block a regression
         if: github.event_name == 'pull_request'
+        env:
+          # through the environment, never pasted into the script text
+          BASE_REF: ${{ github.base_ref }}
+          # only people with write access to the repository can put a label on a pull request
+          ALLOW_SWAPS: ${{ contains(github.event.pull_request.labels.*.name, 'eval-regression-accepted') && '--allow-swaps' || '' }}
         run: |
-          git worktree add ../base "origin/${{ github.base_ref }}"
+          git worktree add ../base "origin/$BASE_REF"
           python evals/score.py --code ../base --json > base.json
-          python evals/compare.py head.json base.json
+          python evals/compare.py head.json base.json $ALLOW_SWAPS
